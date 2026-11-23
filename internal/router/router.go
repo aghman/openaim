@@ -575,6 +575,13 @@ func (r *Router) send(ctx context.Context, route Route, m *store.OutgoingMeta, n
 	if o.Attempts > 0 {
 		r.n.retries.Add(1)
 	}
+	// On a fast link the buddy's ACK can be applied while Send is still
+	// returning. Recording the attempt and emitting Sent under ackMu, the
+	// lock HandleAck applies and emits under, keeps a message's events in
+	// order (queued → sent → acked/failed): Sent is emitted only while the
+	// row is still queued, with the bitmap as it is now.
+	r.ackMu.Lock()
+	defer r.ackMu.Unlock()
 	if err := r.cfg.Store.RecordAttempt(ctx, m.ID, now); err != nil {
 		// The frames went out; without the record they'll be re-sent
 		// sooner than planned, which receivers tolerate.
@@ -584,8 +591,17 @@ func (r *Router) send(ctx context.Context, route Route, m *store.OutgoingMeta, n
 		return false, nil
 	}
 	if o.Attempts == 0 {
-		r.emit(Event{BuddyID: o.BuddyID, OutboxID: o.ID, MsgID: o.MsgID, State: Sent,
-			AckedMask: o.AckedMask, FragCount: len(o.Frames), Attempts: 1})
+		cur, err := r.cfg.Store.OutgoingByMsgID(ctx, o.BuddyID, o.MsgID)
+		if err != nil {
+			if ctx.Err() == nil && !errors.Is(err, store.ErrNotFound) {
+				r.log.Error("router: reading an outbox entry", "outbox_id", m.ID, "err", err)
+			}
+			return true, nil
+		}
+		if cur.State == store.Queued {
+			r.emit(Event{BuddyID: cur.BuddyID, OutboxID: cur.ID, MsgID: cur.MsgID, State: Sent,
+				AckedMask: cur.AckedMask, FragCount: cur.FragCount, Attempts: cur.Attempts})
+		}
 	}
 	return true, nil
 }
