@@ -93,12 +93,16 @@ type DaemonClient interface {
 	// the buddy isn't PENDING_IN.
 	DeclineBuddy(ctx context.Context, in *DeclineBuddyRequest, opts ...grpc.CallOption) (*DeclineBuddyResponse, error)
 	// Blocks a buddy in any state (design §7.5): their frames and requests
-	// are dropped unprocessed and nothing more is sent to them. Remove the
+	// are dropped unprocessed and nothing more is sent to them. Blocking an
+	// ACCEPTED buddy rotates our presence key, as RemoveBuddy does. Remove the
 	// buddy to unblock.
 	BlockBuddy(ctx context.Context, in *BlockBuddyRequest, opts ...grpc.CallOption) (*Buddy, error)
 	// Sets a buddy's petname and/or group (local labels).
 	SetBuddyLabels(ctx context.Context, in *SetBuddyLabelsRequest, opts ...grpc.CallOption) (*Buddy, error)
-	// Removes a buddy with its queued messages and history.
+	// Removes a buddy with its queued messages and history. Removing an
+	// ACCEPTED buddy rotates our presence key (design §5.4): every remaining
+	// ACCEPTED buddy is sent the new one in a BUDDY_ACCEPT, retried until
+	// acked; the removed buddy is sent nothing.
 	RemoveBuddy(ctx context.Context, in *RemoveBuddyRequest, opts ...grpc.CallOption) (*RemoveBuddyResponse, error)
 	// Records that the user checked (or un-checked) the buddy's safety number.
 	SetBuddyVerified(ctx context.Context, in *SetBuddyVerifiedRequest, opts ...grpc.CallOption) (*Buddy, error)
@@ -387,12 +391,16 @@ type DaemonServer interface {
 	// the buddy isn't PENDING_IN.
 	DeclineBuddy(context.Context, *DeclineBuddyRequest) (*DeclineBuddyResponse, error)
 	// Blocks a buddy in any state (design §7.5): their frames and requests
-	// are dropped unprocessed and nothing more is sent to them. Remove the
+	// are dropped unprocessed and nothing more is sent to them. Blocking an
+	// ACCEPTED buddy rotates our presence key, as RemoveBuddy does. Remove the
 	// buddy to unblock.
 	BlockBuddy(context.Context, *BlockBuddyRequest) (*Buddy, error)
 	// Sets a buddy's petname and/or group (local labels).
 	SetBuddyLabels(context.Context, *SetBuddyLabelsRequest) (*Buddy, error)
-	// Removes a buddy with its queued messages and history.
+	// Removes a buddy with its queued messages and history. Removing an
+	// ACCEPTED buddy rotates our presence key (design §5.4): every remaining
+	// ACCEPTED buddy is sent the new one in a BUDDY_ACCEPT, retried until
+	// acked; the removed buddy is sent nothing.
 	RemoveBuddy(context.Context, *RemoveBuddyRequest) (*RemoveBuddyResponse, error)
 	// Records that the user checked (or un-checked) the buddy's safety number.
 	SetBuddyVerified(context.Context, *SetBuddyVerifiedRequest) (*Buddy, error)

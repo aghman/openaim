@@ -65,27 +65,97 @@ func (n *Node) maxPendingIn() int {
 // metaPresenceKey holds our 32-byte presence key (design §5.1), made on the
 // first accept. It is a symmetric secret shared with every buddy, so unlike
 // the identity seed it lives in the database.
-const metaPresenceKey = "presence_key"
+const metaPresenceKey = store.MetaPresenceKey
+
+// PresenceKeyOverlap is how long a buddy's previous presence key is kept,
+// for decrypting only, once a BUDDY_ACCEPT from them brings a new one
+// (store.Peer.PresenceKeys). Mesh beacons (M2) they sealed before rotating
+// may still be in flight, or held by a relay or mailbox, when the new key
+// arrives over IP; an hour covers two beacon intervals (~30 minutes each,
+// design §8.6), and anything older is stale presence anyway. The sender
+// never seals with the old key again: the overlap is on the receiving side
+// only, so it gives the removed buddy nothing new.
+const PresenceKeyOverlap = time.Hour
 
 // presenceKey returns our presence key, making and saving it if needed.
 // Caller holds writeMu.
 func (n *Node) presenceKey(ctx context.Context) ([]byte, error) {
-	v, err := n.store.Meta(ctx, metaPresenceKey)
-	if err == nil && len(v) == 32 {
-		return v, nil
-	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+	k, err := n.store.PresenceKey(ctx)
+	if err == nil {
+		return k, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	k := make([]byte, 32)
-	if _, err := rand.Read(k); err != nil {
+	if k, err = newPresenceKey(); err != nil {
 		return nil, err
 	}
-	if err := n.store.SetMeta(ctx, metaPresenceKey, k); err != nil {
+	if err := n.store.SetPresenceKey(ctx, k); err != nil {
 		return nil, err
 	}
 	n.log.Info("presence key created")
 	return k, nil
 }
+
+func newPresenceKey() ([]byte, error) {
+	k := make([]byte, 32)
+	_, err := rand.Read(k)
+	return k, err
+}
+
+// rotatePresenceLocked replaces our presence key with a new one and seals a
+// BUDDY_ACCEPT carrying it into the outbox of every accepted buddy (design
+// §5.4, spec/wire.md §11.6): one store transaction, which also clears the
+// rotation-due mark that RemoveBuddy and BlockBuddy set with the change
+// that called for it. The router (or dispatchAccepts, without a network)
+// sends them, and retries until each is acked, so a buddy who is offline
+// now gets the key when they come back. With no presence key yet there is
+// nothing to rotate. Caller holds writeMu, then calls dispatchAccepts.
+func (n *Node) rotatePresenceLocked(ctx context.Context) ([]*pendingAccept, error) {
+	if _, err := n.store.PresenceKey(ctx); errors.Is(err, store.ErrNotFound) {
+		return nil, n.store.ClearPresenceRotationDue(ctx)
+	} else if err != nil {
+		return nil, err
+	}
+	k, err := newPresenceKey()
+	if err != nil {
+		return nil, err
+	}
+	seal, err := n.acceptSealer(k)
+	if err != nil {
+		return nil, err
+	}
+	msgs, err := n.store.RotatePresenceKey(ctx, k, seal)
+	if err != nil {
+		return nil, err
+	}
+	accs := make([]*pendingAccept, len(msgs))
+	for i, m := range msgs {
+		accs[i] = &pendingAccept{buddy: m.Buddy, out: m.Out, reach: n.peerReach(ctx, m.Buddy.ID)}
+	}
+	n.log.Info("presence key rotated", "buddies", len(accs))
+	return accs, nil
+}
+
+// dispatchAccepts hands the BUDDY_ACCEPTs a rotation queued to the router,
+// or to the sink without a network. Call it without writeMu held.
+func (n *Node) dispatchAccepts(ctx context.Context, accs []*pendingAccept) {
+	for _, a := range accs {
+		if n.net != nil {
+			n.net.queued(a.buddy.ID)
+			continue
+		}
+		n.sendAccept(ctx, a)
+	}
+}
+
+// revokeDeliveryTokens revokes the delivery tokens we issued buddy b for
+// our gateways and mailboxes, when b is removed or blocked (design §5.4,
+// §7.3: the gateway is sent a revocation for b's token index).
+//
+// TODO(M3): delivery tokens don't exist yet, so there is nothing to revoke.
+// Once they do, this is where the revocations are queued (persisted with
+// the removal, like the presence key rotation, so a crash can't skip them).
+func (n *Node) revokeDeliveryTokens(_ context.Context, _ store.Buddy) {}
 
 // contactHint is our contact hint for invites and REACH, or "": the
 // configured one, else the network's relay circuit.
@@ -400,8 +470,7 @@ func (n *Node) AcceptBuddy(ctx context.Context, sel string) (store.Buddy, error)
 // BUDDY_ACCEPT into the outbox. Caller holds writeMu, publishes events and
 // then calls sendAccept.
 func (n *Node) acceptLocked(ctx context.Context, b store.Buddy) (*pendingAccept, error) {
-	p, err := n.pair(b.Key)
-	if err != nil {
+	if _, err := n.pair(b.Key); err != nil {
 		return nil, err
 	}
 	if b.State != store.Accepted {
@@ -420,15 +489,36 @@ func (n *Node) acceptLocked(ctx context.Context, b store.Buddy) (*pendingAccept,
 	if err != nil {
 		return nil, err
 	}
-	reach := n.ourReach()
+	seal, err := n.acceptSealer(pk)
+	if err != nil {
+		return nil, err
+	}
+	// The newest BUDDY_ACCEPT supersedes any still queued: only the latest
+	// presence key and REACH matter.
+	out, err := n.store.EnqueueReplacing(ctx, b.ID, func(seq uint64) (*frame.Sealed, frame.ContentType, error) { return seal(b, seq) })
+	if err != nil {
+		return nil, err
+	}
+	return &pendingAccept{buddy: b, out: out, reach: n.peerReach(ctx, b.ID)}, nil
+}
+
+// acceptSealer builds our BUDDY_ACCEPT with presence key pk (and our
+// recovery key, display name, REACH and CAPS), and returns a function that
+// seals it to a buddy once the store gives it a seq: ack requested, in the
+// mesh layout if it fits.
+func (n *Node) acceptSealer(pk []byte) (store.BuddySealFunc, error) {
 	acc := &pb.BuddyAccept{PresenceKey: pk, RecoveryKey: n.recoveryKeyBytes(), DisplayName: n.cfg.DisplayName,
-		Reach: reach, Caps: caps()}
+		Reach: n.ourReach(), Caps: caps()}
 	_, raw, err := body.Marshal(acc)
 	if err != nil {
 		return nil, err
 	}
-	k := frame.NewConvKey(p.Send)
-	out, err := n.store.Enqueue(ctx, b.ID, func(seq uint64) (*frame.Sealed, frame.ContentType, error) {
+	return func(b store.Buddy, seq uint64) (*frame.Sealed, frame.ContentType, error) {
+		p, err := n.pair(b.Key)
+		if err != nil {
+			return nil, 0, err
+		}
+		k := frame.NewConvKey(p.Send)
 		now := n.now()
 		in := frame.Inner{Type: frame.BuddyAccept, Flags: frame.FlagAckRequested, Time: frame.Timestamp(now), Seq: seq, Body: raw}
 		inner := in.Marshal()
@@ -438,11 +528,7 @@ func (n *Node) acceptLocked(ctx context.Context, b store.Buddy) (*pendingAccept,
 		}
 		s, err := frame.Seal(k, k.Tag(frame.Day(now)), l, inner)
 		return s, frame.BuddyAccept, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &pendingAccept{buddy: b, out: out, reach: n.peerReach(ctx, b.ID)}, nil
+	}, nil
 }
 
 // sendAccept hands a queued BUDDY_ACCEPT to the sink, or with a network to
@@ -510,7 +596,11 @@ func (n *Node) receiveAccept(ctx context.Context, k identity.PublicKey, in frame
 	if acc.Caps != nil {
 		capsRaw, _ = proto.MarshalOptions{Deterministic: true}.Marshal(acc.Caps)
 	}
-	u := store.PeerUpdate{DisplayName: &name, PresenceKey: acc.GetPresenceKey(), Caps: capsRaw, AcceptedAt: now}
+	// From an accepted buddy this is an update: after they removed or
+	// blocked someone, it carries their rotated presence key. The old one
+	// is kept for decrypting only, for PresenceKeyOverlap.
+	u := store.PeerUpdate{DisplayName: &name, PresenceKey: acc.GetPresenceKey(), PresenceOverlap: PresenceKeyOverlap,
+		Caps: capsRaw, AcceptedAt: now}
 	if err := n.updatePeer(ctx, b, u, acc.GetReach(), now); err != nil {
 		n.writeMu.Unlock()
 		return err
@@ -565,21 +655,23 @@ func (n *Node) DeclineBuddy(ctx context.Context, sel string) (store.Buddy, error
 // BlockBuddy blocks a buddy in any state (design §7.5): their DATA frames
 // are no longer recognized, so they're dropped before any processing, their
 // requests are dropped, nothing more is sent to them, and our unanswered
-// requests to them are abandoned. Remove the buddy to unblock.
+// requests to them are abandoned. Blocking an accepted buddy also rotates
+// our presence key, as removing one does (RemoveBuddy). Remove the buddy to
+// unblock.
 func (n *Node) BlockBuddy(ctx context.Context, sel string) (store.Buddy, error) {
 	n.writeMu.Lock()
-	defer n.writeMu.Unlock()
 	b, err := n.FindBuddy(ctx, sel)
 	if err != nil {
+		n.writeMu.Unlock()
 		return b, err
 	}
 	if b.State == store.Blocked {
+		n.writeMu.Unlock()
 		return b, nil
 	}
-	if err := n.store.SetBuddyState(ctx, b.ID, store.Blocked); err != nil {
-		return b, err
-	}
-	if _, err := n.store.SetRequestsState(ctx, b.ID, store.RequestFailed); err != nil {
+	rotate := b.State == store.Accepted // only they hold our presence key
+	if _, err := n.store.BlockBuddy(ctx, b.ID, rotate); err != nil {
+		n.writeMu.Unlock()
 		return b, err
 	}
 	b.State = store.Blocked
@@ -587,12 +679,32 @@ func (n *Node) BlockBuddy(ctx context.Context, sel string) (store.Buddy, error) 
 	if n.net != nil {
 		n.net.forget(b)
 	}
+	n.revokeDeliveryTokens(ctx, b)
 	if err := n.failQueued(ctx, b); err != nil {
+		n.writeMu.Unlock()
 		return b, err
 	}
+	accs := n.rotateAfterLeaving(ctx, rotate)
 	n.log.Info("buddy blocked", "buddy", b.Key.KeyID())
 	n.events.publish(Event{Kind: EventBuddyChanged, Buddy: &b, HandleCheck: n.handleCheckOrNil(ctx, b), Details: n.detailsOrNil(ctx, b)})
+	n.writeMu.Unlock()
+	n.dispatchAccepts(ctx, accs)
 	return b, nil
+}
+
+// rotateAfterLeaving rotates our presence key if rotate is set (a buddy who
+// held it was just removed or blocked). The change itself is already
+// stored, so a failure is only logged: the rotation-due mark it left makes
+// the daemon rotate when it next opens. Caller holds writeMu.
+func (n *Node) rotateAfterLeaving(ctx context.Context, rotate bool) []*pendingAccept {
+	if !rotate {
+		return nil
+	}
+	accs, err := n.rotatePresenceLocked(context.WithoutCancel(ctx))
+	if err != nil {
+		n.log.Error("rotating the presence key failed; it is retried when the daemon next starts", "err", err)
+	}
+	return accs
 }
 
 // SetBuddyLabels changes a buddy's petname and/or group; nil leaves one as

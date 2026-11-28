@@ -59,6 +59,30 @@ buddy online by itself.
 - **Away messages:** they're fetched on demand. `FetchAway` fires when the buddy is AWAY with an uncached
   nonzero rev, and again after 2 min if the reply hasn't come. The last 4 revs are cached per buddy.
 
+## Presence key rotation
+
+The presence key (design §5.1) is the symmetric key M2 mesh beacons will be sealed with, shared with every accepted
+buddy. The daemon (`internal/daemon`, not this package) owns it:
+
+- **Made** on the first accept, stored in the database's `meta` table (`presence_key`), and sent in every
+  `BUDDY_ACCEPT`.
+- **Rotated** when an accepted buddy is removed or blocked (design §5.4). The removal or block is stored together
+  with a "rotation due" mark. A second transaction stores the new key, seals a new `BUDDY_ACCEPT` carrying it into
+  the outbox of every remaining accepted buddy (seal once, ack requested), and clears the mark. An older queued
+  `BUDDY_ACCEPT` to the same buddy is marked failed, because only the newest one matters. The router sends the new
+  accepts and retries until each is acked, so an offline buddy gets the key when it comes back. The buddy who left
+  gets nothing. If the daemon stops between the two transactions, the mark makes it rotate on the next start.
+  Removing a pending or already-blocked buddy doesn't rotate: they don't hold the current key.
+- **Received:** a `BUDDY_ACCEPT` from an accepted buddy replaces the presence key we hold for them
+  (spec/wire.md §11.6). If the key changed, the old one is kept as `prev_presence_key` for `PresenceKeyOverlap`
+  (1 hour) and used only to decrypt (`store.Peer.PresenceKeys`). That covers beacons sealed before the rotation
+  that are still in flight on the mesh, about two beacon intervals. Senders never seal with the old key again, so
+  the overlap gives the removed buddy nothing new.
+- **Limits:** an older accept that was already sent can arrive after the newer one and put the old key back. Over IP
+  sessions frames arrive in order, so this needs a mesh or mailbox route. It lasts until the next rotation or
+  re-accept. A remaining buddy who is offline can't read new beacons until the accept reaches them.
+- **Delivery tokens** (M3) will be revoked at the same point (`revokeDeliveryTokens`, a TODO until they exist).
+
 ## Concurrency
 
 One scheduling goroutine runs, plus `SendWorkers` (4) senders. The Sender is never called with the lock held.

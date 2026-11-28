@@ -50,42 +50,69 @@ type SealFunc func(seq uint64) (sealed *frame.Sealed, ct frame.ContentType, err 
 func (s *Store) Enqueue(ctx context.Context, buddyID int64, seal SealFunc) (*Outgoing, error) {
 	var out *Outgoing
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var seq uint64
-		err := tx.QueryRowContext(ctx, "UPDATE buddies SET send_seq = send_seq + 1 WHERE id = ? RETURNING send_seq", buddyID).Scan(&seq)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		} else if err != nil {
-			return err
-		}
-		sealed, ct, err := seal(seq)
-		if err != nil {
-			return err
-		}
-		if len(sealed.Frames) == 0 || len(sealed.Frames) > 16 {
-			return fmt.Errorf("store: sealed message has %d frames", len(sealed.Frames))
-		}
-		now := time.Now()
-		res, err := tx.ExecContext(ctx,
-			`INSERT INTO outbox (buddy_id, conv_tag, msg_id, layout, content_type, seq, frag_count, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			buddyID, sealed.Tag[:], sealed.MsgID[:], int(sealed.Layout), int(ct), seq, len(sealed.Frames), now.UnixMilli())
-		if err != nil {
-			return err
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		for i, f := range sealed.Frames {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO outbox_frames (outbox_id, idx, frame) VALUES (?, ?, ?)", id, i, f); err != nil {
-				return err
-			}
-		}
-		out = &Outgoing{ID: id, BuddyID: buddyID, Tag: sealed.Tag, MsgID: sealed.MsgID, Layout: sealed.Layout,
-			ContentType: ct, Seq: seq, State: Queued, CreatedAt: time.UnixMilli(now.UnixMilli()), Frames: sealed.Frames}
-		return nil
+		var err error
+		out, err = enqueueTx(ctx, tx, buddyID, seal, false)
+		return err
 	})
 	return out, err
+}
+
+// EnqueueReplacing is Enqueue for a message that supersedes every earlier
+// one of its content type to the buddy (a BUDDY_ACCEPT carrying a new
+// presence key, say): in the same transaction, those still queued are
+// marked failed, so the router stops sending them. One already sent may
+// still arrive after the new one; see spec/wire.md §11.6.
+func (s *Store) EnqueueReplacing(ctx context.Context, buddyID int64, seal SealFunc) (*Outgoing, error) {
+	var out *Outgoing
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = enqueueTx(ctx, tx, buddyID, seal, true)
+		return err
+	})
+	return out, err
+}
+
+// enqueueTx is Enqueue (and with replace, EnqueueReplacing) inside tx.
+func enqueueTx(ctx context.Context, tx *sql.Tx, buddyID int64, seal SealFunc, replace bool) (*Outgoing, error) {
+	var seq uint64
+	err := tx.QueryRowContext(ctx, "UPDATE buddies SET send_seq = send_seq + 1 WHERE id = ? RETURNING send_seq", buddyID).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	sealed, ct, err := seal(seq)
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed.Frames) == 0 || len(sealed.Frames) > 16 {
+		return nil, fmt.Errorf("store: sealed message has %d frames", len(sealed.Frames))
+	}
+	if replace {
+		if _, err := tx.ExecContext(ctx, "UPDATE outbox SET state = 'failed' WHERE buddy_id = ? AND content_type = ? AND state = 'queued'",
+			buddyID, int(ct)); err != nil {
+			return nil, err
+		}
+	}
+	now := time.Now()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO outbox (buddy_id, conv_tag, msg_id, layout, content_type, seq, frag_count, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		buddyID, sealed.Tag[:], sealed.MsgID[:], int(sealed.Layout), int(ct), seq, len(sealed.Frames), now.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	for i, f := range sealed.Frames {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO outbox_frames (outbox_id, idx, frame) VALUES (?, ?, ?)", id, i, f); err != nil {
+			return nil, err
+		}
+	}
+	return &Outgoing{ID: id, BuddyID: buddyID, Tag: sealed.Tag, MsgID: sealed.MsgID, Layout: sealed.Layout,
+		ContentType: ct, Seq: seq, State: Queued, CreatedAt: time.UnixMilli(now.UnixMilli()), Frames: sealed.Frames}, nil
 }
 
 const outCols = "id, buddy_id, conv_tag, msg_id, layout, content_type, seq, state, acked_mask, attempts, created_at, last_attempt"

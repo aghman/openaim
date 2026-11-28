@@ -114,25 +114,37 @@ func (n *Node) AddBuddy(ctx context.Context, key, petname, group string) (store.
 
 // RemoveBuddy deletes a buddy with its queued messages and history.
 //
-// TODO(presence): rotate our presence key and revoke the buddy's delivery
-// tokens (design §5.4) once those exist.
+// Removing an accepted buddy rotates our presence key (design §5.4): a new
+// one is made and persisted, and every remaining accepted buddy is sent a
+// BUDDY_ACCEPT carrying it, sealed once into their outbox and retried until
+// acked; the removed buddy gets nothing, so they can't read beacons sealed
+// from now on. It also revokes their delivery tokens, once those exist
+// (revokeDeliveryTokens).
 func (n *Node) RemoveBuddy(ctx context.Context, sel string) (store.Buddy, error) {
 	n.writeMu.Lock()
-	defer n.writeMu.Unlock()
 	b, err := n.FindBuddy(ctx, sel)
 	if err != nil {
+		n.writeMu.Unlock()
 		return b, err
 	}
 	check := n.handleCheckOrNil(ctx, b) // deleted with the buddy
-	if err := n.store.DeleteBuddy(ctx, b.ID); err != nil {
+	// Only an accepted buddy holds our presence key. A blocked one was
+	// rotated out when blocked.
+	rotate := b.State == store.Accepted
+	if err := n.store.RemoveBuddy(ctx, b.ID, rotate); err != nil {
+		n.writeMu.Unlock()
 		return b, err
 	}
 	n.untrackBuddy(b.Key)
 	if n.net != nil {
 		n.net.forget(b)
 	}
+	n.revokeDeliveryTokens(ctx, b)
+	accs := n.rotateAfterLeaving(ctx, rotate)
 	n.log.Info("buddy removed", "buddy", b.Key.KeyID())
 	n.events.publish(Event{Kind: EventBuddyRemoved, Buddy: &b, HandleCheck: check})
+	n.writeMu.Unlock()
+	n.dispatchAccepts(ctx, accs)
 	return b, nil
 }
 

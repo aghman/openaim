@@ -235,6 +235,17 @@ func Open(ctx context.Context, cfg Config) (_ *Node, err error) {
 		}
 	}
 	n.log.Info("identity unlocked", "key_id", pub.KeyID(), "buddies", len(buddies), "data_dir", p.Dir)
+	// A buddy who held our presence key left, but the daemon stopped before
+	// the rotation was stored. Rotate now; the router sends the
+	// BUDDY_ACCEPTs once the network starts.
+	if due, err := n.store.PresenceRotationDue(ctx); err != nil {
+		return nil, err
+	} else if due {
+		n.log.Warn("finishing an interrupted presence key rotation")
+		if _, err := n.rotatePresenceLocked(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Network != nil {
 		if err := n.startNetwork(ctx, *cfg.Network); err != nil {
 			return nil, fmt.Errorf("daemon: network: %w", err)

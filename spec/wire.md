@@ -551,6 +551,9 @@ happen without a further user action. Both apply only to a key the user chose to
    accepted and sends its own `BUDDY_ACCEPT` back once. This is how the accepter learns the requester's presence key, which a
    `BUDDY_REQUEST` doesn't carry. It also delivers a recovery key the requester left out of a mesh request to save bytes.
    A `BUDDY_ACCEPT` from an already-accepted buddy updates their presence key and REACH, and isn't answered again.
+   This is how a rotated presence key travels: a user who removes or blocks an accepted buddy makes a new presence
+   key and sends a fresh `BUDDY_ACCEPT` (ack requested) to every remaining accepted buddy (design §5.4). A receiver
+   whose held key changes keeps the previous one for one hour, to decrypt beacons only.
 2. **Crossed requests are mutual acceptance.** If a `BUDDY_REQUEST` arrives from a key the user has already requested
    (`pending_out`), or the user adds a key whose request is waiting (`pending_in`), both sides have asked. The buddy becomes accepted
    and `BUDDY_ACCEPT` is sent.
