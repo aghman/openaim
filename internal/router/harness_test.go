@@ -119,9 +119,22 @@ type fakeTransport struct {
 	sends []sendRec
 	// deliver, if set, is called for each successful send (loopback).
 	deliver func(Route, [][]byte)
+	// hang, if set and true for the route, makes Send wait for its
+	// context to end, as a dial to a dead peer does.
+	hang func(Route) bool
 }
 
 func (f *fakeTransport) Send(ctx context.Context, r Route, frames [][]byte) error {
+	f.mu.Lock()
+	hang := f.hang
+	f.mu.Unlock()
+	if hang != nil && hang(r) {
+		<-ctx.Done()
+		f.mu.Lock()
+		f.sends = append(f.sends, sendRec{at: f.clock.Now(), route: r, err: ctx.Err()})
+		f.mu.Unlock()
+		return ctx.Err()
+	}
 	cp := make([][]byte, len(frames))
 	for i, b := range frames {
 		cp[i] = bytes.Clone(b)

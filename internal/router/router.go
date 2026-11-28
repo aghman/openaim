@@ -32,10 +32,19 @@ const (
 	// DefaultWindow is how many messages per buddy may be awaiting their
 	// ACK at once.
 	DefaultWindow = 8
-	// DefaultSendTimeout bounds one Transport.Send.
+	// DefaultSendTimeout bounds one Transport.Send on a live route.
 	DefaultSendTimeout = 15 * time.Second
-	// DefaultWorkers is how many buddies are flushed concurrently.
+	// DefaultDialTimeout bounds one Transport.Send on a route not known
+	// live (an advertised record), which may need a dial and may be dead:
+	// about one stream open (ip.DefaultOpenTimeout).
+	DefaultDialTimeout = 10 * time.Second
+	// DefaultWorkers is how many buddies are flushed concurrently, not
+	// counting sends on routes not known live (see DefaultMaxDials).
 	DefaultWorkers = 4
+	// DefaultMaxDials bounds the sends on routes not known live in
+	// progress at once. They don't take a worker, so buddies whose
+	// advertised routes are dead don't hold up the others.
+	DefaultMaxDials = 32
 	// DefaultAckDelay is how long ACK entries are collected before they are
 	// sent (fewer, fuller ACK messages).
 	DefaultAckDelay = 100 * time.Millisecond
@@ -68,7 +77,9 @@ type Config struct {
 	Horizon     time.Duration
 	Window      int
 	SendTimeout time.Duration
+	DialTimeout time.Duration
 	Workers     int
+	MaxDials    int
 	AckDelay    time.Duration
 
 	// jobs, if set, counts queued and running jobs (tests share one
@@ -95,6 +106,7 @@ func (c Config) withDefaults() (Config, error) {
 	def(&c.MaxRetryDelay, DefaultMaxRetryDelay)
 	def(&c.Horizon, DefaultHorizon)
 	def(&c.SendTimeout, DefaultSendTimeout)
+	def(&c.DialTimeout, DefaultDialTimeout)
 	def(&c.AckDelay, DefaultAckDelay)
 	switch {
 	case c.Jitter == 0:
@@ -109,6 +121,9 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.Workers <= 0 {
 		c.Workers = DefaultWorkers
+	}
+	if c.MaxDials <= 0 {
+		c.MaxDials = DefaultMaxDials
 	}
 	if c.jobs == nil {
 		c.jobs = new(atomic.Int64)
@@ -201,7 +216,11 @@ type Router struct {
 	queue   []job
 	buddies map[int64]*bstate
 
-	ackMu sync.Mutex // serializes HandleAck's read-then-update
+	// slots are the Workers job slots, dials the MaxDials slots for sends
+	// on routes not known live.
+	slots, dials chan struct{}
+
+	ackMu sync.Mutex // serializes HandleAck's read-then-update, and send's record-then-emit
 	noAck *lru
 
 	n counters
@@ -227,7 +246,7 @@ type bstate struct {
 	ackTimer  Timer
 }
 
-// New starts a router's workers. Call Start to resume the outbox.
+// New starts a router's job dispatcher. Call Start to resume the outbox.
 func New(cfg Config) (*Router, error) {
 	cfg, err := cfg.withDefaults()
 	if err != nil {
@@ -235,13 +254,40 @@ func New(cfg Config) (*Router, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Router{cfg: cfg, clock: cfg.Clock, log: cfg.Log, ctx: ctx, cancel: cancel,
-		buddies: map[int64]*bstate{}, noAck: newLRU(noAckMemory)}
+		buddies: map[int64]*bstate{}, noAck: newLRU(noAckMemory),
+		slots: make(chan struct{}, cfg.Workers), dials: make(chan struct{}, cfg.MaxDials)}
 	r.cond = sync.NewCond(&r.mu)
-	for range cfg.Workers {
-		r.wg.Add(1)
-		go r.worker()
-	}
+	r.wg.Add(1)
+	go r.dispatch()
 	return r, nil
+}
+
+// lease is a job's hold on one of the Workers slots. A job gives it up
+// while it sends on a route not known live (see transportSend).
+type lease struct {
+	r    *Router
+	held bool
+}
+
+func (l *lease) release() {
+	if l.held {
+		<-l.r.slots
+		l.held = false
+	}
+}
+
+// acquire takes a slot back. It reports false if ctx ended first.
+func (l *lease) acquire(ctx context.Context) bool {
+	if l.held {
+		return true
+	}
+	select {
+	case l.r.slots <- struct{}{}:
+		l.held = true
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // Start schedules a flush of every buddy with queued messages, resuming
@@ -368,49 +414,90 @@ func (r *Router) enqueueLocked(id int64, st *bstate) {
 	r.cond.Signal()
 }
 
-func (r *Router) worker() {
+// dispatch starts queued jobs, each in its own goroutine holding one of the
+// Workers slots, in queue order.
+func (r *Router) dispatch() {
 	defer r.wg.Done()
 	for {
+		select {
+		case r.slots <- struct{}{}:
+		case <-r.ctx.Done():
+			return
+		}
 		r.mu.Lock()
 		for len(r.queue) == 0 && !r.closed {
 			r.cond.Wait()
 		}
 		if r.closed {
 			r.mu.Unlock()
+			<-r.slots
 			return
 		}
 		j := r.queue[0]
 		r.queue[0] = job{}
 		r.queue = r.queue[1:]
+		var force bool
 		st := r.buddies[j.buddy]
-		if j.acks {
-			// sendAcks clears ackQueued under the same lock that takes the
-			// entries, so entries arriving in between don't queue a second
-			// ACK job.
-			r.mu.Unlock()
-			r.sendAcks(j.buddy)
-			r.cfg.jobs.Add(-1)
-			continue
+		if !j.acks {
+			st.queued, st.running = false, true
+			force = st.force
+			st.force = false
 		}
-		st.queued, st.running = false, true
-		force := st.force
-		st.force = false
+		r.wg.Add(1)
 		r.mu.Unlock()
-
-		wake := r.flush(j.buddy, force)
-
-		r.mu.Lock()
-		st.running = false
-		if !r.closed {
-			r.setRetryLocked(j.buddy, st, wake)
-			if st.again {
-				st.again = false
-				r.enqueueLocked(j.buddy, st)
-			}
-		}
-		r.mu.Unlock()
-		r.cfg.jobs.Add(-1)
+		go r.run(j, st, force)
 	}
+}
+
+// run runs one job; it starts holding a slot.
+func (r *Router) run(j job, st *bstate, force bool) {
+	defer r.wg.Done()
+	defer r.cfg.jobs.Add(-1)
+	l := &lease{r: r, held: true}
+	defer l.release()
+	if j.acks {
+		// sendAcks clears ackQueued under the same lock that takes the
+		// entries, so entries arriving in between don't queue a second
+		// ACK job.
+		r.sendAcks(j.buddy, l)
+		return
+	}
+	wake := r.flush(j.buddy, force, l)
+
+	r.mu.Lock()
+	st.running = false
+	if !r.closed {
+		r.setRetryLocked(j.buddy, st, wake)
+		if st.again {
+			st.again = false
+			r.enqueueLocked(j.buddy, st)
+		}
+	}
+	r.mu.Unlock()
+}
+
+// transportSend sends frames along route. A live route (a session we heard
+// the buddy on) is used holding the job's slot, for up to SendTimeout. A
+// route not known live may need a dial and may well be dead, so the job
+// gives its slot up for one of the MaxDials dial slots, for up to
+// DialTimeout, and takes a slot back afterwards: buddies whose advertised
+// routes are dead don't hold up the others.
+func (r *Router) transportSend(ctx context.Context, l *lease, route Route, frames [][]byte) error {
+	timeout := r.cfg.SendTimeout
+	if !route.Live {
+		timeout = r.cfg.DialTimeout
+		l.release()
+		defer l.acquire(ctx)
+		select {
+		case r.dials <- struct{}{}:
+			defer func() { <-r.dials }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	sctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.cfg.Transport.Send(sctx, route, frames)
 }
 
 // setRetryLocked arms the buddy's flush timer for wake (zero: none).
@@ -453,7 +540,7 @@ func (r *Router) RetryDelay(id int64, n int) time.Duration {
 
 // flush sends the buddy's due messages and returns when it next needs to
 // run (zero: only when kicked).
-func (r *Router) flush(id int64, force bool) time.Time {
+func (r *Router) flush(id int64, force bool, l *lease) time.Time {
 	ctx := r.ctx
 	now := time.UnixMilli(r.clock.Now().UnixMilli()) // the store keeps milliseconds
 	var wake time.Time
@@ -510,7 +597,7 @@ func (r *Router) flush(id int64, force bool) time.Time {
 		if !canSend || inflight >= r.cfg.Window {
 			continue // a flight ending, an ACK or a route change wakes us
 		}
-		ok, terr := r.send(ctx, route, m, now)
+		ok, terr := r.send(ctx, l, route, m, now)
 		if ctx.Err() != nil {
 			return time.Time{}
 		}
@@ -543,7 +630,7 @@ func (r *Router) flush(id int64, force bool) time.Time {
 
 // send sends m's unacked fragments, exactly as stored, and records the
 // attempt. It reports whether it sent, and the Transport's error.
-func (r *Router) send(ctx context.Context, route Route, m *store.OutgoingMeta, now time.Time) (bool, error) {
+func (r *Router) send(ctx context.Context, l *lease, route Route, m *store.OutgoingMeta, now time.Time) (bool, error) {
 	o, err := r.cfg.Store.Outgoing(ctx, m.ID)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -563,9 +650,7 @@ func (r *Router) send(ctx context.Context, route Route, m *store.OutgoingMeta, n
 	if len(frames) == 0 {
 		return false, nil
 	}
-	sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)
-	err = r.cfg.Transport.Send(sctx, route, frames)
-	cancel()
+	err = r.transportSend(ctx, l, route, frames)
 	if err != nil {
 		r.n.sendFailures.Add(1)
 		return false, err

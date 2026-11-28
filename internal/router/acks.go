@@ -195,7 +195,7 @@ func (r *Router) TakeAcks(buddyID int64, max int) []*pb.AckEntry {
 // sendAcks seals and sends one ACK message of up to 32 pending entries,
 // best effort: on any failure the entries are dropped, and the buddy's
 // retry gets a fresh ACK when its duplicate arrives.
-func (r *Router) sendAcks(buddyID int64) {
+func (r *Router) sendAcks(buddyID int64, l *lease) {
 	r.mu.Lock()
 	st := r.state(buddyID)
 	st.ackQueued = false
@@ -235,9 +235,7 @@ func (r *Router) sendAcks(buddyID int64) {
 		drop(&r.n.ackSendFailures)
 		return
 	}
-	sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)
-	err = r.cfg.Transport.Send(sctx, route, frames)
-	cancel()
+	err = r.transportSend(ctx, l, route, frames)
 	if err != nil {
 		r.log.Debug("router: ACK send failed", "buddy", buddyID, "err", err)
 		drop(&r.n.ackSendFailures)

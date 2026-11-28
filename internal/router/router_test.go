@@ -3,10 +3,13 @@ package router
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/aghman/openaim/internal/body"
 	"github.com/aghman/openaim/internal/frame"
@@ -648,5 +651,54 @@ func TestAckDuringSendEventOrder(t *testing.T) {
 	}
 	if st := h.events.states(m.ID); !slices.Equal(st, []DeliveryState{Acked}) && !slices.Equal(st, []DeliveryState{Sent, Acked}) {
 		t.Fatalf("events %v: Sent came after Acked", st)
+	}
+}
+
+// TestDeadRoutesDontBlockOthers: sends to buddies whose advertised routes
+// are dead (a dial that hangs until its timeout) must not hold up a send to
+// a buddy who is online (openaim-nxb.50).
+func TestDeadRoutesDontBlockOthers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dead int
+		mod  func(*Config)
+	}{
+		// More dead buddies than workers; dials hang far longer than the
+		// test waits.
+		{"more dead than workers", 3 * DefaultWorkers, func(c *Config) {
+			c.SendTimeout, c.DialTimeout = time.Hour, time.Hour
+		}},
+		// More dead buddies than dial slots: each dead dial gives up after
+		// DialTimeout, so the online buddy waits a few of those at most.
+		{"more dead than dial slots", 20, func(c *Config) {
+			c.SendTimeout, c.DialTimeout, c.MaxDials = time.Hour, 100*time.Millisecond, 4
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.mod)
+			h.tr.mu.Lock()
+			h.tr.hang = func(r Route) bool { return r.Peer != h.peer }
+			h.tr.mu.Unlock()
+			for i := range tc.dead {
+				id := addBuddy(t, h.st, byte(10+i))
+				h.reach.set(id, Route{Peer: peer.ID(fmt.Sprintf("dead-%d", i))})
+				enqueueTo(t, h.st, h.r, h.clock, id, randKey(t), 10)
+			}
+			// Let the dead buddies' sends take every slot they can.
+			time.Sleep(50 * time.Millisecond)
+			start := time.Now()
+			h.reach.set(h.buddy, Route{Peer: h.peer})
+			m := h.enqueue(10)
+			for len(h.tr.data()) == 0 {
+				if time.Since(start) > 5*time.Second {
+					t.Fatal("the online buddy's message was not sent within 5s")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if d := h.tr.data(); len(d) != 1 || d[0].route.Peer != h.peer || !bytes.Equal(d[0].frames[0], m.Frames[0]) {
+				t.Fatalf("sends %+v", d)
+			}
+			t.Logf("sent after %v", time.Since(start))
+		})
 	}
 }
