@@ -171,8 +171,13 @@ var displayWidth = termtext.Width
 
 // Formatting of API values.
 
+// buddyName is what to call a buddy: the daemon's display_name (petname,
+// else short handle, else key ID), or the same worked out here for an
+// event or daemon without one.
 func buddyName(b *pb.Buddy) string {
 	switch {
+	case b.GetDisplayName() != "":
+		return clean(b.GetDisplayName())
 	case b.GetPetname() != "":
 		return clean(b.GetPetname())
 	case b.GetHandle() != "":

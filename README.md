@@ -39,16 +39,24 @@ Regenerate the API stubs with `scripts/gen-apipb.sh` (needs `protoc-gen-go` and 
 Buddies are named by identity key, key ID (`~k3f9`), petname or handle.
 
 ```bash
-bin/openaim status [--verbose]                       # identity, presence, counts (--verbose: network, metrics)
+bin/openaim status [--verbose]                       # identity, presence, counts, handle warnings, one network line
+                                                     #   ("online via relay, 3 sessions, DHT 12 peers"); --verbose: all of it, metrics
 bin/openaim metrics [--json]                         # every local metric (docs/metrics.md)
+bin/openaim invite [--qr] [--handle me.example.com]  # our invite link; --qr draws it as a QR code first
 bin/openaim add <identity-key> --petname Bob         # add a buddy (pending until they accept)
-bin/openaim buddies                                  # the list, by group, with verified marks
+bin/openaim add 'openaim:add/…?h=…&c=…'              # … or by invite link
+bin/openaim add bob.example.com                      # … or by handle (verified first; same as --handle)
+bin/openaim accept|decline|block <buddy>             # answer a buddy request
+bin/openaim rename <buddy> Bob [--group Friends]     # your petname and group for a buddy
+bin/openaim check-handle Bob                         # re-check a handle: verified / ⚠ moved / ⚠ unverified / unreachable
+bin/openaim buddies                                  # the list, by group, with verified marks and handle warnings
 bin/openaim verify Bob [--confirm]                   # safety number; --confirm marks it checked
 bin/openaim send Bob "you going friday?"             # prints the msg_id
 echo "from a script" | bin/openaim send Bob -        # text from stdin
 bin/openaim history Bob --limit 20
 bin/openaim away "at class. %n, IM me later"; bin/openaim back
 bin/openaim watch --json                             # one event per line until the daemon stops
+bin/openaim watch --json --until message_updated --count 1 --timeout 30s  # wait for one event: exit 0, or 1 on timeout
 bin/openaim backup export --out ~/oa-backup          # encrypted, mode 0600; --show-phrase, --force
 bin/openaim remove Bob; bin/openaim shutdown; bin/openaim version
 ```
@@ -56,7 +64,9 @@ bin/openaim remove Bob; bin/openaim shutdown; bin/openaim version
 `--json` prints one JSON object per result (the API's messages in proto3 JSON with `.proto` field names);
 errors then go to stderr as `{"error":…,"code":…,"exit_code":…}`. Exit codes: 0 ok, 1 error, 2 usage,
 3 daemon not running, 4 no such buddy, 5 buddy already added. The backup passphrase comes from
-`--passphrase-file`, `$OPENAIM_BACKUP_PASSPHRASE`, or a terminal prompt. `openaim help <command>` has the details.
+`--passphrase-file`, `$OPENAIM_BACKUP_PASSPHRASE`, or a terminal prompt. `invite --qr` draws black on white
+on a terminal with colors; with `NO_COLOR` or when piped it draws light blocks for light-on-dark terminals.
+`openaim help <command>` has the details.
 
 ## The TUI
 

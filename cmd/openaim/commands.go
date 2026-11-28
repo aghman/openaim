@@ -69,10 +69,12 @@ var (
 // ---- status
 
 var cmdStatus = &command{
-	name: "status", synopsis: "[--verbose]", summary: "show our identity, presence and counts",
-	help: `Prints the identity key and key ID, presence, buddy count and queued
-messages. --verbose adds everything else the daemon reports: version, data
-dir, start time, uptime, the buddy counts by state, the network (our
+	name: "status", synopsis: "[--verbose]", summary: "show our identity, presence, counts and network",
+	help: `Prints the identity key and key ID, presence, buddy count (and how many
+buddies have handle warnings), queued messages, and one line on the
+network, e.g. "online via relay, 3 sessions, DHT 12 peers" or "offline".
+--verbose adds everything else the daemon reports: version, data dir,
+start time, uptime, the buddy counts by state, the network in detail (our
 current peer ID, relay reservations, listen addresses, DHT and sessions),
 and a summary of the local metrics: rejected frames, deliveries and ACK
 latency, relay resets, handle warnings ("openaim metrics" has them all).
@@ -99,7 +101,23 @@ latency, relay resets, handle warnings ("openaim metrics" has them all).
 			t.row(label("Presence"), cell{text: presenceText(st.GetPresence())})
 			bc := st.GetBuddies()
 			t.row(label("Buddies"), cell{text: fmt.Sprint(bc.GetTotal())})
+			if bc.GetTotal() > 0 {
+				list, err := unary(ctx, cl, rpcListBuddies, &pb.ListBuddiesRequest{})
+				if err != nil {
+					return err
+				}
+				warned := 0
+				for _, b := range list.GetBuddies() {
+					if handleWarning(b) != "" {
+						warned++
+					}
+				}
+				if warned > 0 {
+					t.row(label("Warnings"), cell{text: fmt.Sprintf("⚠ %d buddy handle(s) moved or unverified (openaim buddies)", warned), color: yellow})
+				}
+			}
 			t.row(label("Queued"), cell{text: fmt.Sprintf("%d message(s)", st.GetQueuedMessages())})
+			t.row(label("Network"), networkSummary(st.GetNetwork()))
 			if *verbose {
 				t.row(label("By state"), cell{text: fmt.Sprintf("%d accepted, %d pending-out, %d pending-in, %d blocked",
 					bc.GetAccepted(), bc.GetPendingOut(), bc.GetPendingIn(), bc.GetBlocked())})
@@ -128,9 +146,12 @@ latency, relay resets, handle warnings ("openaim metrics" has them all).
 
 var cmdBuddies = &command{
 	name: "buddies", summary: "list buddies by group",
-	help: `Columns: group, name (petname, else handle, else key ID), handle if any
-buddy has one, key ID, state, whether you verified the safety number, and
-presence. Unverified buddies are marked; compare with "openaim verify".
+	help: `Columns: group, name (petname, else short handle, else key ID), handle if
+any buddy has one, key ID, state, whether you verified the safety number,
+and presence. Unverified buddies are marked; compare with "openaim verify".
+A handle that no longer proves the buddy's key is marked "⚠ moved" or
+"⚠ unverified" and listed under the table; "openaim check-handle" checks
+it again.
 `,
 	setup: func(*flag.FlagSet) runFunc {
 		return func(ctx context.Context, cl *cli, args []string) error {
@@ -146,7 +167,7 @@ presence. Unverified buddies are marked; compare with "openaim verify".
 			}
 			bs := list.GetBuddies()
 			if len(bs) == 0 {
-				fmt.Fprintln(cl.e.stdout, "No buddies yet. Add one with: openaim add <identity-key>")
+				fmt.Fprintln(cl.e.stdout, "No buddies yet. Add one with: openaim add <identity-key | invite-link | handle>")
 				return nil
 			}
 			handles := false
@@ -173,11 +194,14 @@ presence. Unverified buddies are marked; compare with "openaim verify".
 				prevGroup = group
 				row := []cell{gc, {text: buddyName(b)}}
 				if handles {
-					h := clean(b.GetHandle())
-					if h == "" {
-						h = "-"
+					h := cell{text: listHandle(b)}
+					if h.text == "" {
+						h.text = "-"
 					}
-					row = append(row, cell{text: h})
+					if w := handleWarning(b); w != "" {
+						h = cell{text: h.text + " " + w, color: yellow}
+					}
+					row = append(row, h)
 				}
 				verified := cell{text: "unverified", color: yellow}
 				if b.GetVerified() {
@@ -192,10 +216,24 @@ presence. Unverified buddies are marked; compare with "openaim verify".
 				t.row(row...)
 			}
 			t.write(cl.e.stdout, cl.style())
-			var pending []*pb.Buddy
+			var pending, warned []*pb.Buddy
 			for _, b := range bs {
 				if b.GetState() == pb.BuddyState_BUDDY_STATE_PENDING_IN {
 					pending = append(pending, b)
+				}
+				if handleWarning(b) != "" {
+					warned = append(warned, b)
+				}
+			}
+			if len(warned) > 0 {
+				fmt.Fprintf(cl.e.stdout, "\n%d handle warning(s): the handle no longer proves the key you added (openaim check-handle <buddy>):\n", len(warned))
+				for _, b := range warned {
+					what := "proves nothing now"
+					if b.GetHandleStatus() == pb.HandleStatus_HANDLE_STATUS_MOVED {
+						what = "now points to " + keyIDOf(b.GetHandleMovedTo())
+					}
+					fmt.Fprintf(cl.e.stdout, "  %s (%s): %s %s; still pinned to %s\n", buddyName(b), clean(b.GetKeyId()),
+						clean(b.GetHandle()), what, clean(b.GetKeyId()))
 				}
 			}
 			if len(pending) > 0 {
@@ -214,43 +252,6 @@ func dimIfOffline(p *pb.Presence) string {
 		return dim
 	}
 	return ""
-}
-
-// ---- add
-
-var cmdAdd = &command{
-	name: "add", synopsis: "<identity-key | invite-link> [--petname NAME] [--group GROUP] [--greeting TEXT]",
-	summary: "add a buddy by identity key or invite link, and send them a request",
-	help: `Takes the base32 identity key, or a whole invite link
-(openaim:add/<key>?h=...&c=...; quote it in the shell). A buddy request,
-with --greeting if given, goes to them; the buddy is pending-out until they
-accept. Adding someone who already asked you accepts their request. Exits 5
-if the buddy is already on the list.
-`,
-	setup: func(fs *flag.FlagSet) runFunc {
-		petname := fs.String("petname", "", "your local name for the buddy")
-		group := fs.String("group", "", `buddy-list group (default "Buddies")`)
-		greeting := fs.String("greeting", "", "a short note sent with the request")
-		return func(ctx context.Context, cl *cli, args []string) error {
-			if err := nargs(args, 1, 1); err != nil {
-				return err
-			}
-			req := &pb.AddBuddyRequest{IdentityKey: args[0], Petname: *petname, Group: *group, Greeting: *greeting}
-			if isInviteLink(args[0]) {
-				req.IdentityKey, req.InviteLink = "", args[0]
-			}
-			b, err := unary(ctx, cl, rpcAddBuddy, req)
-			if err != nil {
-				return err
-			}
-			if cl.g.json {
-				return cl.emit(b)
-			}
-			fmt.Fprintf(cl.e.stdout, "Added %s (%s) to %s; %s.\n", buddyName(b), clean(b.GetKeyId()), clean(b.GetGroup()), buddyStateName(b.GetState()))
-			fmt.Fprintf(cl.e.stdout, "Compare safety numbers with: openaim verify %s\n", clean(b.GetKeyId()))
-			return nil
-		}
-	},
 }
 
 // ---- remove
@@ -569,17 +570,52 @@ var cmdVersion = &command{
 	},
 }
 
-// networkRows adds the network to `status --verbose`.
+// networkSummary is status's one line on the IP transport: whether we are
+// reachable and how, sessions and DHT peers.
+func networkSummary(n *pb.NetworkStatus) cell {
+	if n == nil {
+		return cell{text: "offline (openaimd run --offline)", color: dim}
+	}
+	reserved := len(n.GetRelayAddrs()) > 0
+	for _, r := range n.GetRelays() {
+		reserved = reserved || r.GetReserved()
+	}
+	var state string
+	color := ""
+	switch {
+	case n.GetPublic():
+		state = "online as a public relay and bootstrap node"
+	case reserved:
+		state = "online via relay"
+	case n.GetSessionsUp() > 0 || n.GetDhtRoutingTable() > 0:
+		// Others can't find a way in without a reservation, but we can
+		// still reach out.
+		state, color = "online, no relay reservation (buddies can't reach us first)", yellow
+	default:
+		state, color = "connecting (no peers yet)", yellow
+	}
+	return cell{text: fmt.Sprintf("%s, %s, DHT %s", state, plural(n.GetSessionsUp(), "session"), plural(n.GetDhtRoutingTable(), "peer")), color: color}
+}
+
+// plural is "1 session" or "3 sessions".
+func plural(n uint32, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// networkRows adds the network in detail to `status --verbose`, under the
+// summary line.
 func networkRows(t *table, label func(string) cell, n *pb.NetworkStatus) {
 	if n == nil {
-		t.row(label("Network"), cell{text: "offline (openaimd run --offline)", color: dim})
 		return
 	}
 	mode := ""
 	if n.GetPublic() {
 		mode = ", public relay and bootstrap node"
 	}
-	t.row(label("Network"), cell{text: fmt.Sprintf("peer %s (generation %d%s)", clean(n.GetPeerId()), n.GetGeneration(), mode)})
+	t.row(label("Peer"), cell{text: fmt.Sprintf("%s (generation %d%s)", clean(n.GetPeerId()), n.GetGeneration(), mode)})
 	t.row(label("Online"), cell{text: fmt.Sprintf("%d buddies, %d session(s) up", n.GetBuddiesOnline(), n.GetSessionsUp())})
 	t.row(label("DHT"), cell{text: fmt.Sprintf("%d peer(s) in the routing table, %d bootstrap node(s) configured",
 		n.GetDhtRoutingTable(), n.GetBootstrapPeers())})

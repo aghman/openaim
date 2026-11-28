@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
+
+	"rsc.io/qr/coding"
 
 	pb "github.com/aghman/openaim/internal/apipb"
 )
@@ -30,16 +34,21 @@ var (
 )
 
 var cmdInvite = &command{
-	name: "invite", synopsis: "[--handle HANDLE] [--contact MULTIADDR]", summary: "print our invite link",
-	help: `Prints openaim:add/<key>?h=<handle>&c=<contact hint>, to share or show
-as a QR code. The contact hint is a relay-circuit or mailbox address, never
-your own IP address; by default it is the daemon's current relay
-reservation, and --contact overrides it. --handle adds your handle (whoever
-adds you verifies it).
+	name: "invite", synopsis: "[--qr] [--handle HANDLE] [--contact MULTIADDR]", summary: "print our invite link, or show it as a QR code",
+	help: `Prints openaim:add/<key>?h=<handle>&c=<contact hint>, to share. --qr draws
+it as a QR code first (Unicode half blocks; on a terminal with colors
+black on white, otherwise light blocks for light-on-dark terminals; pipe
+or NO_COLOR for the plain form), then prints the link under it. The
+contact hint is a relay-circuit or mailbox address, never your own IP
+address; by default it is the daemon's current relay reservation, and
+--contact overrides it. --handle adds your handle (whoever adds you
+verifies it). With --json and --qr, the result has a "qr" field: the
+plain drawing, one line per row.
 `,
 	setup: func(fs *flag.FlagSet) runFunc {
 		h := fs.String("handle", "", "your handle to include")
 		contact := fs.String("contact", "", "contact hint to use (a relay-circuit or mailbox multiaddr)")
+		showQR := fs.Bool("qr", false, "draw the link as a QR code")
 		return func(ctx context.Context, cl *cli, args []string) error {
 			if err := nargs(args, 0, 0); err != nil {
 				return err
@@ -48,8 +57,31 @@ adds you verifies it).
 			if err != nil {
 				return err
 			}
+			var code *coding.Code
+			if *showQR {
+				// The link is ASCII from the daemon; encode exactly what we print.
+				if code, err = qrEncode(clean(r.GetLink())); err != nil {
+					return fmt.Errorf("drawing the QR code: %w", err)
+				}
+			}
 			if cl.g.json {
-				return cl.emit(r)
+				if code == nil {
+					return cl.emit(r)
+				}
+				raw, err := protoRaw(r)
+				if err != nil {
+					return err
+				}
+				var obj map[string]any
+				if err := json.Unmarshal(raw, &obj); err != nil {
+					return err
+				}
+				obj["qr"] = strings.Split(strings.TrimSuffix(renderQR(code, false), "\n"), "\n")
+				return cl.emit(obj)
+			}
+			if code != nil {
+				io.WriteString(cl.e.stdout, renderQR(code, cl.style().on))
+				fmt.Fprintln(cl.e.stdout)
 			}
 			fmt.Fprintln(cl.e.stdout, clean(r.GetLink()))
 			if r.GetNote() != "" {

@@ -175,7 +175,7 @@ var commands []*command
 
 func init() {
 	commands = []*command{
-		cmdStatus, cmdBuddies, cmdAdd, cmdInvite, cmdAccept, cmdDecline, cmdBlock, cmdRename, cmdRemove, cmdVerify, cmdSend, cmdHistory,
+		cmdStatus, cmdBuddies, cmdAdd, cmdCheckHandle, cmdInvite, cmdAccept, cmdDecline, cmdBlock, cmdRename, cmdRemove, cmdVerify, cmdSend, cmdHistory,
 		cmdAway, cmdBack, cmdWatch, cmdTUI, cmdBackup, cmdMetrics, cmdShutdown, cmdVersion, cmdHelp,
 	}
 }

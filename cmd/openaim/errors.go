@@ -76,6 +76,12 @@ func (cl *cli) rpcErr(err error) error {
 	msg := strings.TrimPrefix(st.Message(), "daemon: ")
 	switch st.Code() {
 	case codes.Unavailable:
+		// The daemon's own UNAVAILABLE (a handle lookup that couldn't be
+		// done) carries its "daemon: " error text; gRPC's own, when the
+		// socket doesn't answer, doesn't.
+		if strings.HasPrefix(st.Message(), "daemon: ") {
+			return &cliError{code: exitError, kind: "unavailable", msg: msg, hint: "try again later"}
+		}
 		return cl.notRunning(fmt.Sprintf("nothing answers on %s", cl.sock))
 	case codes.NotFound:
 		return &cliError{code: exitNotFound, kind: "not_found", msg: msg, hint: `list buddies with "openaim buddies"`}
