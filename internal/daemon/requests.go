@@ -200,7 +200,7 @@ func (n *Node) RedeliverRequests(ctx context.Context) (int, error) {
 
 // handleFirstContact takes one FIRST_CONTACT frame: rate limit, trial
 // decryption, dedup and reassembly, then the request itself.
-func (n *Node) handleFirstContact(ctx context.Context, transport string, b []byte) (frame.Result, error) {
+func (n *Node) handleFirstContact(ctx context.Context, transport, kind string, b []byte) (frame.Result, error) {
 	c := &n.fcStats
 	c.frames.Add(1)
 	if !n.limiter.allow(transport, n.now()) {
@@ -208,6 +208,7 @@ func (n *Node) handleFirstContact(ctx context.Context, transport string, b []byt
 		return frame.Result{}, ErrRateLimited
 	}
 	res, err := n.fcRecv.Accept(b)
+	n.met.accepted(kind, transport, res.Status, err)
 	out := frame.Result{Status: res.Status, Have: res.Have}
 	if err != nil {
 		c.dropped.Add(1)
@@ -291,6 +292,7 @@ func (n *Node) receiveRequest(ctx context.Context, transport string, k identity.
 		c.merged.Add(1)
 	}
 	if !created && rk != nil && b.RecoveryKey != nil && *b.RecoveryKey != *rk {
+		n.met.keyChanges.Inc()
 		n.log.Warn("request carries a different recovery key than the pinned one; keeping the pinned one", "from", k.KeyID())
 	}
 	name := req.GetDisplayName()
@@ -498,6 +500,7 @@ func (n *Node) receiveAccept(ctx context.Context, k identity.PublicKey, in frame
 			}
 			b.RecoveryKey = &pk
 		case *b.RecoveryKey != pk:
+			n.met.keyChanges.Inc()
 			n.log.Warn("accept carries a different recovery key than the pinned one; keeping the pinned one", "from", k.KeyID())
 		}
 	}

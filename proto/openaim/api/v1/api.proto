@@ -114,6 +114,13 @@ service Daemon {
 
   // Stops the daemon gracefully. It replies first, then stops.
   rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+
+  // The daemon's local metrics (design §9, docs/metrics.md): counters,
+  // gauges and summaries since it started (`openaim metrics`,
+  // `openaim status --verbose`). They never leave the machine unless the
+  // operator runs openaimd with --metrics-listen. Labels are fixed enums
+  // only: no keys, peer IDs, handles or message content.
+  rpc GetMetrics(GetMetricsRequest) returns (Metrics);
 }
 
 // BuddySelector (a string field named `buddy`) names one buddy. The daemon
@@ -553,3 +560,50 @@ message ExportBackupResponse {
 message ShutdownRequest {}
 
 message ShutdownResponse {}
+
+message GetMetricsRequest {}
+
+message Metrics {
+  google.protobuf.Timestamp taken_at = 1;
+  repeated MetricFamily families = 2; // by name
+}
+
+enum MetricType {
+  METRIC_TYPE_UNSPECIFIED = 0;
+  METRIC_TYPE_COUNTER = 1; // only goes up, from zero at daemon start
+  METRIC_TYPE_GAUGE = 2;
+  METRIC_TYPE_SUMMARY = 3; // count, sum, min, max and cumulative buckets
+}
+
+message MetricFamily {
+  string name = 1; // e.g. "openaim_acks_total"
+  string help = 2;
+  MetricType type = 3;
+  // One per combination of label values seen so far; a family with labels
+  // and nothing recorded yet has none.
+  repeated MetricSeries series = 4;
+}
+
+message MetricLabel {
+  string name = 1;  // kind, transport, route or result
+  string value = 2; // from a fixed set per metric, or "other"
+}
+
+message MetricSeries {
+  repeated MetricLabel labels = 1;
+  double value = 2;          // counters and gauges
+  MetricSummary summary = 3; // summaries
+}
+
+message MetricSummary {
+  uint64 count = 1;
+  double sum = 2;
+  double min = 3; // 0 while count is 0
+  double max = 4;
+  repeated MetricBucket buckets = 5; // cumulative, by upper bound
+}
+
+message MetricBucket {
+  double upper_bound = 1;
+  uint64 count = 2; // observations at or below upper_bound
+}

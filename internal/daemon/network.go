@@ -171,6 +171,7 @@ type netState struct {
 	unsubHost func()
 	rtEvents  chan router.Event
 	kick      chan struct{} // wakes the lookup loop
+	met       *netMetrics
 
 	mu      sync.Mutex
 	closed  bool
@@ -203,6 +204,7 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		ids: map[identity.PublicKey]int64{}, keys: map[int64]identity.PublicKey{},
 		peerOf: map[lpeer.ID]identity.PublicKey{}, peers: map[identity.PublicKey][]lpeer.ID{},
 		kept: map[identity.PublicKey]lpeer.ID{}, lookups: map[int64]*lookupState{}, resv: map[lpeer.ID]ip.ReservationEvent{},
+		met: newNetMetrics(n.met.reg),
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	defer func() {
@@ -218,10 +220,13 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	}
 	no := ip.NodeOptions{
 		Host: ip.HostOptions{Listen: o.Listen, HolePunching: !o.DisableHolePunching, PublicReachability: o.Public,
-			NATPortMap: o.NATPortMap, Gater: o.Gater, Resolver: o.Resolver},
+			NATPortMap: o.NATPortMap, Gater: o.Gater, Resolver: o.Resolver, Tracer: s.met},
 		Interval: o.RotationInterval, Jitter: o.RotationJitter, Grace: o.RotationGrace,
 		ReservationTimeout: o.ReservationTimeout, OnReservation: s.onReservation,
-		OnError: func(err error) { s.log.Warn("network key rotation failed", "err", err) },
+		OnError: func(err error) {
+			s.met.rotationErrs.Inc()
+			s.log.Warn("network key rotation failed", "err", err)
+		},
 	}
 	dhtMode := o.DHTMode
 	if o.Public {
@@ -255,8 +260,9 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		return err
 	}
 	if s.pub, err = rendezvous.NewPublisher(rendezvous.PublisherOptions{
-		Store: s.dht, Node: s.node, Refresh: o.PublishRefresh, Retry: o.PublishRetry, PutInterval: o.PublishPutInterval,
+		Store: countingDHT{putter: s.dht, m: s.met}, Node: s.node, Refresh: o.PublishRefresh, Retry: o.PublishRetry, PutInterval: o.PublishPutInterval,
 		OnPublish: func(e rendezvous.PublishEvent) {
+			s.met.publishes.With(okLabel(e.Err)).Inc()
 			if e.Err != nil {
 				s.log.Debug("rendezvous put failed", "buddy", e.Buddy.KeyID(), "err", e.Err)
 			}
@@ -315,9 +321,11 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	if err := s.rt.Start(ctx); err != nil {
 		return err
 	}
+	s.registerNetMetrics(n.met.reg)
 	n.net = s
 
 	s.unsubHost = s.node.Subscribe(func(c ip.HostChange) {
+		s.met.rotations.Inc()
 		s.log.Info("network key rotated", "peer_id", c.ID, "generation", c.Generation, "reason", c.Reason)
 		s.goBackground(s.announceAll)
 	})
@@ -761,9 +769,11 @@ func (s *netState) routerEventLoop() {
 
 // onRouterEvent is the router's OnEvent: it must not block.
 func (s *netState) onRouterEvent(e router.Event) {
+	s.met.routerEvent(e, s.n.now(), func() string { return s.routeLabel(e.BuddyID) })
 	select {
 	case s.rtEvents <- e:
 	default:
+		s.met.routerEventDrops.Inc()
 		s.log.Warn("delivery events backed up; dropping one", "msg_id", e.MsgID)
 	}
 }
@@ -830,6 +840,7 @@ func (s *netState) onReservation(gen uint64, relayID lpeer.ID, e ip.ReservationE
 		s.resv[relayID] = e
 	}
 	s.mu.Unlock()
+	s.met.reservations.With(okLabel(e.Err)).Inc()
 	if e.Err != nil {
 		s.log.Info("relay reservation failed", "relay", relayID, "reason", e.Reason, "err", e.Err)
 	} else {
@@ -914,7 +925,11 @@ func (n *Node) Rotate(ctx context.Context) error {
 	if n.net == nil {
 		return ErrOffline
 	}
-	return n.net.node.Rotate(ctx)
+	err := n.net.node.Rotate(ctx)
+	if err != nil && !errors.Is(err, ip.ErrFixedKey) {
+		n.net.met.rotationErrs.Inc()
+	}
+	return err
 }
 
 // ErrOffline: the daemon runs without a network.

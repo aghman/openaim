@@ -10,7 +10,8 @@ How `openaimd` connects the IP pieces — `internal/transport/ip` ([ip-rotation-
 openaimd network init          # writes network.json (bootstrap + relay nodes) into the data dir, to edit
 openaimd run                   # joins the network; --listen ADDR (repeatable), --upnp, --offline
 openaimd run --public          # a relay + DHT bootstrap node, for publicly reachable machines
-openaim status --verbose       # peer ID, relay reservations, DHT, sessions, contact hint
+openaim status --verbose       # peer ID, relay reservations, DHT, sessions, contact hint, metrics summary
+openaim metrics [--json]       # every local metric; see metrics.md
 ```
 
 - **`network.json`** in the data dir lists bootstrap and relay nodes (format in
@@ -23,6 +24,8 @@ openaim status --verbose       # peer ID, relay reservations, DHT, sessions, con
   itself. Its address, `/ip4/<public IP>/tcp/<port>/p2p/<peer ID>` (or `/dns4/<name>/…`), goes into everyone's
   `network.json`. Invite links refuse relays on private IP addresses, so a relay needs a public IP or a DNS name.
 - **`--offline`** is the old queue-only daemon: no transports, messages stay queued.
+- **`--metrics-listen 127.0.0.1:9464`** serves the local metrics in the Prometheus text format at `/metrics`
+  ([metrics.md](metrics.md)). Loopback only, unless the node also runs `--public`.
 
 ## Lifecycle
 

@@ -39,7 +39,8 @@ Regenerate the API stubs with `scripts/gen-apipb.sh` (needs `protoc-gen-go` and 
 Buddies are named by identity key, key ID (`~k3f9`), petname or handle.
 
 ```bash
-bin/openaim status [--verbose]                       # identity, presence, counts
+bin/openaim status [--verbose]                       # identity, presence, counts (--verbose: network, metrics)
+bin/openaim metrics [--json]                         # every local metric (docs/metrics.md)
 bin/openaim add <identity-key> --petname Bob         # add a buddy (pending until they accept)
 bin/openaim buddies                                  # the list, by group, with verified marks
 bin/openaim verify Bob [--confirm]                   # safety number; --confirm marks it checked

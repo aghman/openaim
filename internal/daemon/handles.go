@@ -207,6 +207,7 @@ func (n *Node) recheck(ctx context.Context, b store.Buddy) (HandleCheckResult, e
 	}
 	now := n.now()
 	result := pinToStore[pr.Status]
+	n.met.handleChecks.With(pr.Status.String()).Inc()
 
 	n.writeMu.Lock()
 	defer n.writeMu.Unlock()
@@ -257,6 +258,10 @@ func (n *Node) recheck(ctx context.Context, b store.Buddy) (HandleCheckResult, e
 	check := c
 	n.events.publish(Event{Kind: EventBuddyChanged, Buddy: &cur, HandleCheck: &check})
 	if warn {
+		n.met.handleWarnings.With(pr.Status.String()).Inc()
+		if c.Status == store.HandleMoved {
+			n.met.keyChanges.Inc()
+		}
 		n.events.publish(Event{Kind: EventBuddyHandleWarning, Buddy: &cur, HandleCheck: &check})
 	}
 	return HandleCheckResult{Buddy: cur, Check: c, Result: result}, nil

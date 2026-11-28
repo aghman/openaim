@@ -34,6 +34,7 @@ import (
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/invite"
 	"github.com/aghman/openaim/internal/keystore"
+	"github.com/aghman/openaim/internal/metrics"
 	"github.com/aghman/openaim/internal/transport/ip"
 )
 
@@ -283,6 +284,8 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 		"DHT server mode and a circuit relay service, listening on port 4001 unless --listen says otherwise; "+
 		"for operators of publicly reachable machines")
 	natPortMap := fs.Bool("upnp", false, "try to open a port on the home router with UPnP / NAT-PMP")
+	metricsListen := fs.String("metrics-listen", "", "serve local metrics in the Prometheus text format at http://ADDR/metrics "+
+		"(host:port, e.g. 127.0.0.1:9464); loopback only unless --public (default: not served)")
 	var listen []string
 	fs.Func("listen", "multiaddr to listen on; repeat for each (default: TCP and QUIC on random ports, all interfaces)", func(s string) error {
 		listen = append(listen, s)
@@ -320,6 +323,11 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 		s := a.String()
 		hint = func() string { return s }
 	}
+	if *metricsListen != "" {
+		if err := metrics.CheckListen(*metricsListen, *public); err != nil {
+			return fmt.Errorf("--metrics-listen: %w", err)
+		}
+	}
 	if *fcRate <= 0 || *fcBurst <= 0 {
 		return errors.New("--first-contact-rate and --first-contact-burst must be positive")
 	}
@@ -353,7 +361,8 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 			DisplayName: *displayName, ContactHint: hint, FirstContactRate: *fcRate, FirstContactBurst: *fcBurst,
 			Network: network,
 		},
-		SocketPath: *socket,
+		SocketPath:    *socket,
+		MetricsListen: *metricsListen, MetricsPublic: *public,
 	})
 	if errors.Is(err, daemon.ErrNotInitialized) {
 		return fmt.Errorf("%w\n(data dir: %s)", err, dir)

@@ -312,6 +312,17 @@ func TestRunNetworkFlags(t *testing.T) {
 	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--listen", "not an addr"); r.code != 1 || !strings.Contains(r.stderr, "--listen") {
 		t.Fatalf("bad --listen: %+v", r)
 	}
+	// Metrics are served on loopback only, unless --public.
+	for _, a := range []string{"0.0.0.0:9464", ":9464", "192.0.2.7:9464"} {
+		if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--offline", "--metrics-listen", a); r.code != 1 ||
+			!strings.Contains(r.stderr, "--metrics-listen") || !strings.Contains(r.stderr, "not loopback") {
+			t.Fatalf("--metrics-listen %s: %+v", a, r)
+		}
+	}
+	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--offline", "--metrics-listen", "127.0.0.1"); r.code != 1 ||
+		!strings.Contains(r.stderr, "--metrics-listen") {
+		t.Fatalf("--metrics-listen without a port: %+v", r)
+	}
 	// A broken network.json is reported before anything starts.
 	if err := os.WriteFile(daemon.PathsFor(dir).Network, []byte(`{"relay": []}`), 0o600); err != nil {
 		t.Fatal(err)

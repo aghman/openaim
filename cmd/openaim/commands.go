@@ -72,8 +72,11 @@ var cmdStatus = &command{
 	name: "status", synopsis: "[--verbose]", summary: "show our identity, presence and counts",
 	help: `Prints the identity key and key ID, presence, buddy count and queued
 messages. --verbose adds everything else the daemon reports: version, data
-dir, start time, uptime, the buddy counts by state, and the network: our
-current peer ID, relay reservations, listen addresses, DHT and sessions.
+dir, start time, uptime, the buddy counts by state, the network (our
+current peer ID, relay reservations, listen addresses, DHT and sessions),
+and a summary of the local metrics: rejected frames, deliveries and ACK
+latency, relay resets, handle warnings ("openaim metrics" has them all).
+--json prints the status only.
 `,
 	setup: func(fs *flag.FlagSet) runFunc {
 		verbose := fs.Bool("verbose", false, "show everything the daemon reports")
@@ -111,6 +114,9 @@ current peer ID, relay reservations, listen addresses, DHT and sessions.
 				t.row(label("Started"), cell{text: fmtTime(st.GetStartedAt())})
 				t.row(label("Uptime"), cell{text: fmtDuration(st.GetUptime())})
 				networkRows(t, label, st.GetNetwork())
+				if err := cl.metricsRows(ctx, t, label); err != nil {
+					return err
+				}
 			}
 			t.write(cl.e.stdout, s)
 			return nil

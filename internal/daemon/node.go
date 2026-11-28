@@ -111,6 +111,7 @@ type Node struct {
 	fcRecv  *frame.FirstContactReceiver
 	limiter *tokenBuckets
 	fcStats fcCounters
+	met     *nodeMetrics
 
 	sinkMu sync.Mutex
 	sinkV  FrameSink
@@ -208,6 +209,7 @@ func Open(ctx context.Context, cfg Config) (_ *Node, err error) {
 	}
 
 	n.started = n.now()
+	n.met = newNodeMetrics(n)
 	n.events = newBus(n.now)
 	n.keyring = router.NewKeyring()
 	n.keyring.Now = n.now

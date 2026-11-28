@@ -61,6 +61,7 @@ const (
 	Daemon_SubscribeEvents_FullMethodName  = "/openaim.api.v1.Daemon/SubscribeEvents"
 	Daemon_ExportBackup_FullMethodName     = "/openaim.api.v1.Daemon/ExportBackup"
 	Daemon_Shutdown_FullMethodName         = "/openaim.api.v1.Daemon/Shutdown"
+	Daemon_GetMetrics_FullMethodName       = "/openaim.api.v1.Daemon/GetMetrics"
 )
 
 // DaemonClient is the client API for Daemon service.
@@ -132,6 +133,12 @@ type DaemonClient interface {
 	ExportBackup(ctx context.Context, in *ExportBackupRequest, opts ...grpc.CallOption) (*ExportBackupResponse, error)
 	// Stops the daemon gracefully. It replies first, then stops.
 	Shutdown(ctx context.Context, in *ShutdownRequest, opts ...grpc.CallOption) (*ShutdownResponse, error)
+	// The daemon's local metrics (design §9, docs/metrics.md): counters,
+	// gauges and summaries since it started (`openaim metrics`,
+	// `openaim status --verbose`). They never leave the machine unless the
+	// operator runs openaimd with --metrics-listen. Labels are fixed enums
+	// only: no keys, peer IDs, handles or message content.
+	GetMetrics(ctx context.Context, in *GetMetricsRequest, opts ...grpc.CallOption) (*Metrics, error)
 }
 
 type daemonClient struct {
@@ -341,6 +348,16 @@ func (c *daemonClient) Shutdown(ctx context.Context, in *ShutdownRequest, opts .
 	return out, nil
 }
 
+func (c *daemonClient) GetMetrics(ctx context.Context, in *GetMetricsRequest, opts ...grpc.CallOption) (*Metrics, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Metrics)
+	err := c.cc.Invoke(ctx, Daemon_GetMetrics_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaemonServer is the server API for Daemon service.
 // All implementations must embed UnimplementedDaemonServer
 // for forward compatibility.
@@ -410,6 +427,12 @@ type DaemonServer interface {
 	ExportBackup(context.Context, *ExportBackupRequest) (*ExportBackupResponse, error)
 	// Stops the daemon gracefully. It replies first, then stops.
 	Shutdown(context.Context, *ShutdownRequest) (*ShutdownResponse, error)
+	// The daemon's local metrics (design §9, docs/metrics.md): counters,
+	// gauges and summaries since it started (`openaim metrics`,
+	// `openaim status --verbose`). They never leave the machine unless the
+	// operator runs openaimd with --metrics-listen. Labels are fixed enums
+	// only: no keys, peer IDs, handles or message content.
+	GetMetrics(context.Context, *GetMetricsRequest) (*Metrics, error)
 	mustEmbedUnimplementedDaemonServer()
 }
 
@@ -476,6 +499,9 @@ func (UnimplementedDaemonServer) ExportBackup(context.Context, *ExportBackupRequ
 }
 func (UnimplementedDaemonServer) Shutdown(context.Context, *ShutdownRequest) (*ShutdownResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Shutdown not implemented")
+}
+func (UnimplementedDaemonServer) GetMetrics(context.Context, *GetMetricsRequest) (*Metrics, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMetrics not implemented")
 }
 func (UnimplementedDaemonServer) mustEmbedUnimplementedDaemonServer() {}
 func (UnimplementedDaemonServer) testEmbeddedByValue()                {}
@@ -833,6 +859,24 @@ func _Daemon_Shutdown_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Daemon_GetMetrics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMetricsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServer).GetMetrics(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Daemon_GetMetrics_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServer).GetMetrics(ctx, req.(*GetMetricsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Daemon_ServiceDesc is the grpc.ServiceDesc for Daemon service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -911,6 +955,10 @@ var Daemon_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Shutdown",
 			Handler:    _Daemon_Shutdown_Handler,
+		},
+		{
+			MethodName: "GetMetrics",
+			Handler:    _Daemon_GetMetrics_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

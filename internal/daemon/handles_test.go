@@ -460,6 +460,21 @@ func TestRecheckMovedWarnsAndKeepsPin(t *testing.T) {
 		t.Fatalf("event %v", e.Kind)
 	}
 	noEvent(t, sub)
+
+	// Metrics: four re-checks (moved twice, unverified, verified), two
+	// warnings, and one key-change warning.
+	m := h.Metrics()
+	for res, want := range map[string]float64{"moved": 2, "unverified": 1, "verified": 1, "unreachable": 0} {
+		if got := m.Value("openaim_handle_checks_total", "result", res); got != want {
+			t.Errorf("handle checks %s: %v, want %v", res, got, want)
+		}
+	}
+	if m.Value("openaim_handle_warnings_total", "result", "moved") != 1 || m.Value("openaim_handle_warnings_total", "result", "unverified") != 1 {
+		t.Errorf("handle warnings %+v", m.Family("openaim_handle_warnings_total"))
+	}
+	if got := m.Value("openaim_key_change_warnings_total"); got != 1 {
+		t.Errorf("key-change warnings %v", got)
+	}
 }
 
 func TestRecheckUnreachableKeepsStatus(t *testing.T) {
@@ -490,6 +505,10 @@ func TestRecheckUnreachableKeepsStatus(t *testing.T) {
 		t.Fatalf("event %v", e.Kind)
 	}
 	noEvent(t, sub)
+	if m := h.Metrics(); m.Value("openaim_handle_checks_total", "result", "unreachable") != 1 ||
+		m.Value("openaim_handle_warnings_total") != 0 || m.Value("openaim_key_change_warnings_total") != 0 {
+		t.Fatalf("metrics %+v %+v", m.Family("openaim_handle_checks_total"), m.Family("openaim_handle_warnings_total"))
+	}
 }
 
 func TestCheckHandleErrors(t *testing.T) {

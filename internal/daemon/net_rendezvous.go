@@ -119,8 +119,9 @@ func (s *netState) lookup(ctx context.Context, id int64, k identity.PublicKey) (
 		return rendezvous.Found{}, err
 	}
 	lctx, cancel := context.WithTimeout(ctx, s.o.LookupTimeout)
-	f, err := rendezvous.Lookup(lctx, s.dht, p.Recv, s.n.now())
+	f, err := rendezvous.Lookup(lctx, countingDHT{getter: s.dht, m: s.met}, p.Recv, s.n.now())
 	cancel()
+	s.met.lookups.With(foundLabel(err, rendezvous.ErrNotFound)).Inc()
 	if err != nil {
 		return f, err
 	}

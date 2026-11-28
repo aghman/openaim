@@ -31,13 +31,16 @@ import (
 // handleFrame is the one inbound path: HandleFrameFrom, and every frame
 // from the network (from is the sending peer, or "" when unknown).
 func (n *Node) handleFrame(ctx context.Context, transport string, from lpeer.ID, b []byte) (frame.Result, error) {
+	kind := frameKindLabel(b)
+	n.met.framesIn.With(kind, transportLabel(transport)).Inc()
 	if len(b) > 0 && b[0]>>5 == frame.Version {
 		switch frame.Kind(b[0] & 0x1F) {
 		case frame.KindFirstContact, frame.KindFirstContactIP:
-			return n.handleFirstContact(ctx, transport, b)
+			return n.handleFirstContact(ctx, transport, kind, b)
 		}
 	}
 	res, err := n.recv.Accept(b)
+	n.met.accepted(kind, transport, res.Status, err)
 	if err != nil {
 		return res, err
 	}
@@ -235,16 +238,29 @@ func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bo
 // for attributed peers, to presence.
 func (s *netState) sessionEventLoop() {
 	defer s.wg.Done()
+	relayed := map[lpeer.ID]bool{} // sessions up, and whether over a relay
 	for e := range s.sess.Events() {
 		s.mu.Lock()
 		k, ok := s.peerOf[e.Peer]
 		s.mu.Unlock()
 		if e.Up {
+			relayed[e.Peer] = e.Relayed
+			if e.Relayed {
+				s.met.sessionUps.With("relay").Inc()
+			} else {
+				s.met.sessionUps.With("direct").Inc()
+			}
 			s.rch.SessionUp(e.Peer)
 			if ok {
 				s.pres.SessionUp(k, string(e.Peer))
 			}
 			continue
+		}
+		if r, up := relayed[e.Peer]; up {
+			if r {
+				s.met.relayResets.Inc()
+			}
+			delete(relayed, e.Peer)
 		}
 		s.rch.SessionDown(e.Peer)
 		if ok {
