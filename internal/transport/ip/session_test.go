@@ -601,3 +601,33 @@ func TestSessionsSendErrors(t *testing.T) {
 		t.Error("MaxFrameLen over the wire limit accepted")
 	}
 }
+
+// TestSessionsCloseFlushes: frames a Send has returned for reach the peer
+// even when the sender closes its Sessions and Node right after
+// (openaim-nxb.48). Run it with -cpu 1 too: with one P, the closing side
+// used to win the race with libp2p's write path.
+func TestSessionsCloseFlushes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		sessions bool // close Sessions before the Node
+	}{{"sessions then node", true}, {"node only", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			for i := range 10 {
+				b := newSessPeer(t, NodeOptions{}, SessionOptions{})
+				a := newSessPeer(t, NodeOptions{}, SessionOptions{})
+				// A session already up, as for a sign-off.
+				a.send(t, b.info(), []byte("hello"))
+				b.expect(t, []byte("hello"))
+				want := [][]byte{[]byte("bye"), bytes.Repeat([]byte{byte(i)}, MaxFrameLen)}
+				a.send(t, b.info(), want...)
+				if tc.sessions {
+					a.s.Close()
+				}
+				a.n.Close()
+				for _, w := range want {
+					b.expect(t, w)
+				}
+			}
+		})
+	}
+}

@@ -40,6 +40,9 @@ const (
 	DefaultSendTimeout = 30 * time.Second
 	// DefaultOpenTimeout bounds one stream open (dial included).
 	DefaultOpenTimeout = 10 * time.Second
+	// DefaultCloseTimeout bounds how long closing Sessions, or a host
+	// under it, waits for peers to read what was written to them.
+	DefaultCloseTimeout = 2 * time.Second
 	// Per-peer inbound rate limits: sustained rate and burst, in frames and
 	// in bytes. A peer over its limit is throttled (its stream is read more
 	// slowly, which pushes back on the sender through flow control), not
@@ -80,6 +83,11 @@ type SessionOptions struct {
 	SendTimeout time.Duration
 	// OpenTimeout bounds one stream open.
 	OpenTimeout time.Duration
+	// CloseTimeout bounds the flush when Sessions closes, or the Node
+	// closes a host: our outbound streams are half-closed and each peer
+	// gets this long to read them to the end. Negative: no flush (frames
+	// still in flight may be lost).
+	CloseTimeout time.Duration
 	// FrameRate (frames/s) and FrameBurst limit each peer's inbound frames;
 	// ByteRate (bytes/s) and ByteBurst its inbound bytes. A negative rate
 	// disables that limit. ByteBurst is raised to MaxFrameLen if smaller.
@@ -116,6 +124,7 @@ func (o SessionOptions) withDefaults() (SessionOptions, error) {
 	defD(&o.IdleTimeout, DefaultSessionIdleTimeout)
 	defD(&o.SendTimeout, DefaultSendTimeout)
 	defD(&o.OpenTimeout, DefaultOpenTimeout)
+	defD(&o.CloseTimeout, DefaultCloseTimeout)
 	defD(&o.ReconnectMin, DefaultReconnectMin)
 	defD(&o.ReconnectMax, DefaultReconnectMax)
 	defF(&o.FrameRate, DefaultPeerFrameRate)
@@ -250,9 +259,12 @@ type Sessions struct {
 	node *Node
 	o    SessionOptions
 
-	ctx    context.Context // cancelled by Close
+	ctx    context.Context // cancelled by Close, after the flush
 	cancel context.CancelFunc
-	wg     sync.WaitGroup // stream readers, keepers, helpers
+	// sendCtx is cancelled when Close starts: Sends in progress end.
+	sendCtx    context.Context
+	sendCancel context.CancelFunc
+	wg         sync.WaitGroup // stream readers, keepers, helpers
 
 	mu     sync.Mutex
 	closed bool
@@ -304,6 +316,9 @@ type sstream struct {
 	last     atomic.Int64 // unix nanos of the last frame read or written
 	done     chan struct{}
 	once     sync.Once
+	// halfClosed is set (under sess.mu) once flush has closed our write
+	// side; the stream ends when the peer closes its side.
+	halfClosed bool
 }
 
 // NewSessions starts /openaim/msg/1 on n.
@@ -320,12 +335,20 @@ func NewSessions(n *Node, o SessionOptions) (*Sessions, error) {
 		ev:    make(chan SessionEvent, o.EventQueueLen),
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.sendCtx, s.sendCancel = context.WithCancel(s.ctx)
 	s.detach, err = n.Attach(context.Background(), func(_ context.Context, h host.Host) (func(), error) {
 		nb := s.notifiee(h)
 		h.Network().Notify(nb)
-		return func() { h.Network().StopNotify(nb) }, nil
+		local := h.ID()
+		return func() {
+			// The host is about to close (the Node is closing, or a
+			// drained host retires): let what we wrote on it get out.
+			s.flushHost(local)
+			h.Network().StopNotify(nb)
+		}, nil
 	})
 	if err != nil {
+		s.sendCancel()
 		s.cancel()
 		return nil, err
 	}
@@ -369,7 +392,7 @@ func (s *Sessions) Send(ctx context.Context, ai peer.AddrInfo, frames [][]byte) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.o.SendTimeout)
 	defer cancel()
-	stop := context.AfterFunc(s.ctx, cancel)
+	stop := context.AfterFunc(s.sendCtx, cancel)
 	defer stop()
 
 	sess, err := s.pin(ai, func(sess *session) { sess.sending++ })
@@ -380,7 +403,7 @@ func (s *Sessions) Send(ctx context.Context, ai peer.AddrInfo, frames [][]byte) 
 	s.st.sends.Add(1)
 	fail := func(attempts int, err error) error {
 		s.st.sendFailures.Add(1)
-		if s.ctx.Err() != nil {
+		if s.sendCtx.Err() != nil {
 			return ErrSessionsClosed
 		}
 		if ctx.Err() != nil {
@@ -519,8 +542,11 @@ func (s *Sessions) Stats() SessionStats {
 	}
 }
 
-// Close removes the stream handler, closes every stream and stops all
-// goroutines, then closes Inbound and Events. It does not close the Node.
+// Close removes the stream handler, ends Sends in progress, flushes our
+// outbound streams (a Send that returned left its frames in a stream's
+// buffer; Close waits, up to CloseTimeout, for each peer to read its stream
+// to the end), closes every stream and stops all goroutines, then closes
+// Inbound and Events. It does not close the Node.
 func (s *Sessions) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -528,24 +554,37 @@ func (s *Sessions) Close() error {
 		return nil
 	}
 	s.closed = true
-	var streams []*sstream
 	for _, sess := range s.peers {
 		sess.mu.Lock()
 		if sess.keepCancel != nil {
 			sess.keepCancel()
 		}
-		streams = append(streams, sess.streams...)
 		sess.mu.Unlock()
 	}
 	s.mu.Unlock()
 
+	s.sendCancel()
 	s.node.RemoveStreamHandler(MsgProtocol)
 	s.unsub()
+	if s.o.CloseTimeout > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), s.o.CloseTimeout)
+		s.flush(ctx, nil)
+		cancel()
+	}
 	s.detach()
 	for _, f := range s.unnotif {
 		f()
 	}
 	s.cancel()
+	// No stream is added once closed is set.
+	var streams []*sstream
+	s.mu.Lock()
+	for _, sess := range s.peers {
+		sess.mu.Lock()
+		streams = append(streams, sess.streams...)
+		sess.mu.Unlock()
+	}
+	s.mu.Unlock()
 	for _, st := range streams {
 		s.removeStream(st, "closed", false)
 	}
@@ -556,6 +595,85 @@ func (s *Sessions) Close() error {
 	close(s.ev)
 	s.chMu.Unlock()
 	return nil
+}
+
+// flushHost flushes the outbound streams on our host local, unless Sessions
+// is closed (Close flushes everything itself).
+func (s *Sessions) flushHost(local peer.ID) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || s.o.CloseTimeout <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.o.CloseTimeout)
+	defer cancel()
+	s.flush(ctx, func(st *sstream) bool { return st.local == local })
+}
+
+// flush half-closes our outbound streams that match (all, with nil) and
+// waits until each has ended or ctx ends. A peer closes its end of a stream
+// once it has read it to EOF, so when the stream ends every frame written
+// to it has been read: frames of Sends that returned are not lost to a host
+// closing right after. Sessions are flushed concurrently, each once no Send
+// is writing to it. A flushed stream stops being the active one, so a later
+// Send opens a new stream.
+func (s *Sessions) flush(ctx context.Context, match func(*sstream) bool) {
+	s.mu.Lock()
+	sessions := make([]*session, 0, len(s.peers))
+	for _, sess := range s.peers {
+		sessions = append(sessions, sess)
+	}
+	s.mu.Unlock()
+	pick := func(sess *session, mark bool) []*sstream {
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		var out []*sstream
+		for _, st := range sess.streams {
+			if !st.outbound || st.halfClosed || match != nil && !match(st) {
+				continue
+			}
+			out = append(out, st)
+			if mark {
+				st.halfClosed = true
+				if sess.active == st {
+					sess.active = nil
+				}
+			}
+		}
+		return out
+	}
+	var wg sync.WaitGroup
+	for _, sess := range sessions {
+		if len(pick(sess, false)) == 0 {
+			continue
+		}
+		wg.Go(func() {
+			// A half-close in the middle of a write would cut its batch.
+			select {
+			case sess.sendSem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			out := pick(sess, true)
+			<-sess.sendSem
+			dl, _ := ctx.Deadline()
+			for _, st := range out {
+				st.s.SetWriteDeadline(dl)
+				if err := st.s.CloseWrite(); err != nil {
+					s.removeStream(st, "closed", true)
+				}
+			}
+			for _, st := range out {
+				select {
+				case <-st.done:
+				case <-ctx.Done():
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // goSafe runs f in a tracked goroutine unless Sessions is closed.
