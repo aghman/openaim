@@ -127,8 +127,8 @@ func (s *Store) ClearPresenceRotationDue(ctx context.Context) error {
 	return err
 }
 
-// blockTx blocks buddy id inside tx and abandons our unanswered requests to
-// it. With rotate it also marks a presence key rotation due. It returns the
+// blockTx blocks buddy id inside tx, remembering the state it was in
+// (blocked_from), and abandons our unanswered requests to it. With rotate it also marks a presence key rotation due. It returns the
 // state before; blocking a blocked buddy changes nothing.
 func blockTx(ctx context.Context, tx *sql.Tx, id int64, rotate bool) (BuddyState, error) {
 	var st BuddyState
@@ -141,7 +141,7 @@ func blockTx(ctx context.Context, tx *sql.Tx, id int64, rotate bool) (BuddyState
 	if st == Blocked {
 		return st, nil
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE buddies SET state = 'blocked' WHERE id = ?", id); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE buddies SET blocked_from = state, state = 'blocked' WHERE id = ?", id); err != nil {
 		return st, err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE request_out SET state = 'failed' WHERE buddy_id = ? AND state IN ('queued', 'sent')", id); err != nil {
@@ -153,8 +153,8 @@ func blockTx(ctx context.Context, tx *sql.Tx, id int64, rotate bool) (BuddyState
 	return st, nil
 }
 
-// BlockBuddy blocks buddy id and fails our unanswered requests to it. With
-// rotate, a
+// BlockBuddy blocks buddy id, remembering the state it was in (Buddy's
+// BlockedFrom), and fails our unanswered requests to it. With rotate, a
 // presence key rotation is marked due in the same transaction. It returns
 // the state before.
 func (s *Store) BlockBuddy(ctx context.Context, id int64, rotate bool) (BuddyState, error) {

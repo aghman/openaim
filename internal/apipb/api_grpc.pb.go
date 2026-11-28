@@ -49,6 +49,8 @@ const (
 	Daemon_AcceptBuddy_FullMethodName      = "/openaim.api.v1.Daemon/AcceptBuddy"
 	Daemon_DeclineBuddy_FullMethodName     = "/openaim.api.v1.Daemon/DeclineBuddy"
 	Daemon_BlockBuddy_FullMethodName       = "/openaim.api.v1.Daemon/BlockBuddy"
+	Daemon_UnblockBuddy_FullMethodName     = "/openaim.api.v1.Daemon/UnblockBuddy"
+	Daemon_ResendRequest_FullMethodName    = "/openaim.api.v1.Daemon/ResendRequest"
 	Daemon_SetBuddyLabels_FullMethodName   = "/openaim.api.v1.Daemon/SetBuddyLabels"
 	Daemon_RemoveBuddy_FullMethodName      = "/openaim.api.v1.Daemon/RemoveBuddy"
 	Daemon_SetBuddyVerified_FullMethodName = "/openaim.api.v1.Daemon/SetBuddyVerified"
@@ -94,9 +96,24 @@ type DaemonClient interface {
 	DeclineBuddy(ctx context.Context, in *DeclineBuddyRequest, opts ...grpc.CallOption) (*DeclineBuddyResponse, error)
 	// Blocks a buddy in any state (design §7.5): their frames and requests
 	// are dropped unprocessed and nothing more is sent to them. Blocking an
-	// ACCEPTED buddy rotates our presence key, as RemoveBuddy does. Remove the
-	// buddy to unblock.
+	// ACCEPTED buddy rotates our presence key, as RemoveBuddy does. The state
+	// the buddy was in is kept for UnblockBuddy.
 	BlockBuddy(ctx context.Context, in *BlockBuddyRequest, opts ...grpc.CallOption) (*Buddy, error)
+	// Returns a BLOCKED buddy to the state it was blocked from. An ACCEPTED
+	// one is recognized and tracked again and sent a BUDDY_ACCEPT with our
+	// current presence key; a PENDING_OUT one can be asked again with
+	// ResendRequest (blocking abandoned our requests); a PENDING_IN one's
+	// request waits for an answer again. Messages that blocking failed stay
+	// failed. A buddy blocked by a daemon too old to record the state returns
+	// to PENDING_IN. FAILED_PRECONDITION if the buddy isn't blocked.
+	UnblockBuddy(ctx context.Context, in *UnblockBuddyRequest, opts ...grpc.CallOption) (*Buddy, error)
+	// Asks a PENDING_OUT buddy again, for a request that went unanswered or
+	// expired: a fresh BUDDY_REQUEST is sealed (a new first contact, unlinkable
+	// to the old one; old frames are never re-sealed), stored in place of the
+	// unanswered requests, which are abandoned, and handed to the transports.
+	// It goes to the latest request's contact hint. FAILED_PRECONDITION for a
+	// buddy in any other state.
+	ResendRequest(ctx context.Context, in *ResendRequestRequest, opts ...grpc.CallOption) (*Buddy, error)
 	// Sets a buddy's petname and/or group (local labels).
 	SetBuddyLabels(ctx context.Context, in *SetBuddyLabelsRequest, opts ...grpc.CallOption) (*Buddy, error)
 	// Removes a buddy with its queued messages and history. Removing an
@@ -217,6 +234,26 @@ func (c *daemonClient) BlockBuddy(ctx context.Context, in *BlockBuddyRequest, op
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Buddy)
 	err := c.cc.Invoke(ctx, Daemon_BlockBuddy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonClient) UnblockBuddy(ctx context.Context, in *UnblockBuddyRequest, opts ...grpc.CallOption) (*Buddy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Buddy)
+	err := c.cc.Invoke(ctx, Daemon_UnblockBuddy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *daemonClient) ResendRequest(ctx context.Context, in *ResendRequestRequest, opts ...grpc.CallOption) (*Buddy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Buddy)
+	err := c.cc.Invoke(ctx, Daemon_ResendRequest_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -392,9 +429,24 @@ type DaemonServer interface {
 	DeclineBuddy(context.Context, *DeclineBuddyRequest) (*DeclineBuddyResponse, error)
 	// Blocks a buddy in any state (design §7.5): their frames and requests
 	// are dropped unprocessed and nothing more is sent to them. Blocking an
-	// ACCEPTED buddy rotates our presence key, as RemoveBuddy does. Remove the
-	// buddy to unblock.
+	// ACCEPTED buddy rotates our presence key, as RemoveBuddy does. The state
+	// the buddy was in is kept for UnblockBuddy.
 	BlockBuddy(context.Context, *BlockBuddyRequest) (*Buddy, error)
+	// Returns a BLOCKED buddy to the state it was blocked from. An ACCEPTED
+	// one is recognized and tracked again and sent a BUDDY_ACCEPT with our
+	// current presence key; a PENDING_OUT one can be asked again with
+	// ResendRequest (blocking abandoned our requests); a PENDING_IN one's
+	// request waits for an answer again. Messages that blocking failed stay
+	// failed. A buddy blocked by a daemon too old to record the state returns
+	// to PENDING_IN. FAILED_PRECONDITION if the buddy isn't blocked.
+	UnblockBuddy(context.Context, *UnblockBuddyRequest) (*Buddy, error)
+	// Asks a PENDING_OUT buddy again, for a request that went unanswered or
+	// expired: a fresh BUDDY_REQUEST is sealed (a new first contact, unlinkable
+	// to the old one; old frames are never re-sealed), stored in place of the
+	// unanswered requests, which are abandoned, and handed to the transports.
+	// It goes to the latest request's contact hint. FAILED_PRECONDITION for a
+	// buddy in any other state.
+	ResendRequest(context.Context, *ResendRequestRequest) (*Buddy, error)
 	// Sets a buddy's petname and/or group (local labels).
 	SetBuddyLabels(context.Context, *SetBuddyLabelsRequest) (*Buddy, error)
 	// Removes a buddy with its queued messages and history. Removing an
@@ -471,6 +523,12 @@ func (UnimplementedDaemonServer) DeclineBuddy(context.Context, *DeclineBuddyRequ
 }
 func (UnimplementedDaemonServer) BlockBuddy(context.Context, *BlockBuddyRequest) (*Buddy, error) {
 	return nil, status.Error(codes.Unimplemented, "method BlockBuddy not implemented")
+}
+func (UnimplementedDaemonServer) UnblockBuddy(context.Context, *UnblockBuddyRequest) (*Buddy, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnblockBuddy not implemented")
+}
+func (UnimplementedDaemonServer) ResendRequest(context.Context, *ResendRequestRequest) (*Buddy, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResendRequest not implemented")
 }
 func (UnimplementedDaemonServer) SetBuddyLabels(context.Context, *SetBuddyLabelsRequest) (*Buddy, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetBuddyLabels not implemented")
@@ -654,6 +712,42 @@ func _Daemon_BlockBuddy_Handler(srv interface{}, ctx context.Context, dec func(i
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DaemonServer).BlockBuddy(ctx, req.(*BlockBuddyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Daemon_UnblockBuddy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UnblockBuddyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServer).UnblockBuddy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Daemon_UnblockBuddy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServer).UnblockBuddy(ctx, req.(*UnblockBuddyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Daemon_ResendRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResendRequestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServer).ResendRequest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Daemon_ResendRequest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServer).ResendRequest(ctx, req.(*ResendRequestRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -919,6 +1013,14 @@ var Daemon_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "BlockBuddy",
 			Handler:    _Daemon_BlockBuddy_Handler,
+		},
+		{
+			MethodName: "UnblockBuddy",
+			Handler:    _Daemon_UnblockBuddy_Handler,
+		},
+		{
+			MethodName: "ResendRequest",
+			Handler:    _Daemon_ResendRequest_Handler,
 		},
 		{
 			MethodName: "SetBuddyLabels",

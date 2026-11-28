@@ -1752,6 +1752,104 @@ func (x *BlockBuddyRequest) GetBuddy() string {
 	return ""
 }
 
+type UnblockBuddyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Buddy         string                 `protobuf:"bytes,1,opt,name=buddy,proto3" json:"buddy,omitempty"` // BuddySelector
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnblockBuddyRequest) Reset() {
+	*x = UnblockBuddyRequest{}
+	mi := &file_openaim_api_v1_api_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnblockBuddyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnblockBuddyRequest) ProtoMessage() {}
+
+func (x *UnblockBuddyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_openaim_api_v1_api_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnblockBuddyRequest.ProtoReflect.Descriptor instead.
+func (*UnblockBuddyRequest) Descriptor() ([]byte, []int) {
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *UnblockBuddyRequest) GetBuddy() string {
+	if x != nil {
+		return x.Buddy
+	}
+	return ""
+}
+
+type ResendRequestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Buddy string                 `protobuf:"bytes,1,opt,name=buddy,proto3" json:"buddy,omitempty"` // BuddySelector
+	// Goes in the new request (≤ 256 bytes, spec/wire.md §6.1). The old
+	// request's greeting isn't kept, so give it again if wanted.
+	Greeting      string `protobuf:"bytes,2,opt,name=greeting,proto3" json:"greeting,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResendRequestRequest) Reset() {
+	*x = ResendRequestRequest{}
+	mi := &file_openaim_api_v1_api_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResendRequestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResendRequestRequest) ProtoMessage() {}
+
+func (x *ResendRequestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_openaim_api_v1_api_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResendRequestRequest.ProtoReflect.Descriptor instead.
+func (*ResendRequestRequest) Descriptor() ([]byte, []int) {
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ResendRequestRequest) GetBuddy() string {
+	if x != nil {
+		return x.Buddy
+	}
+	return ""
+}
+
+func (x *ResendRequestRequest) GetGreeting() string {
+	if x != nil {
+		return x.Greeting
+	}
+	return ""
+}
+
 type SetBuddyLabelsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Buddy string                 `protobuf:"bytes,1,opt,name=buddy,proto3" json:"buddy,omitempty"` // BuddySelector
@@ -1765,7 +1863,7 @@ type SetBuddyLabelsRequest struct {
 
 func (x *SetBuddyLabelsRequest) Reset() {
 	*x = SetBuddyLabelsRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[17]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1777,7 +1875,7 @@ func (x *SetBuddyLabelsRequest) String() string {
 func (*SetBuddyLabelsRequest) ProtoMessage() {}
 
 func (x *SetBuddyLabelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[17]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1790,7 +1888,7 @@ func (x *SetBuddyLabelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBuddyLabelsRequest.ProtoReflect.Descriptor instead.
 func (*SetBuddyLabelsRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{17}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SetBuddyLabelsRequest) GetBuddy() string {
@@ -1823,7 +1921,7 @@ type RemoveBuddyRequest struct {
 
 func (x *RemoveBuddyRequest) Reset() {
 	*x = RemoveBuddyRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[18]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1835,7 +1933,7 @@ func (x *RemoveBuddyRequest) String() string {
 func (*RemoveBuddyRequest) ProtoMessage() {}
 
 func (x *RemoveBuddyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[18]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1848,7 +1946,7 @@ func (x *RemoveBuddyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveBuddyRequest.ProtoReflect.Descriptor instead.
 func (*RemoveBuddyRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{18}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RemoveBuddyRequest) GetBuddy() string {
@@ -1866,7 +1964,7 @@ type RemoveBuddyResponse struct {
 
 func (x *RemoveBuddyResponse) Reset() {
 	*x = RemoveBuddyResponse{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[19]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1878,7 +1976,7 @@ func (x *RemoveBuddyResponse) String() string {
 func (*RemoveBuddyResponse) ProtoMessage() {}
 
 func (x *RemoveBuddyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[19]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1891,7 +1989,7 @@ func (x *RemoveBuddyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveBuddyResponse.ProtoReflect.Descriptor instead.
 func (*RemoveBuddyResponse) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{19}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{21}
 }
 
 type SetBuddyVerifiedRequest struct {
@@ -1904,7 +2002,7 @@ type SetBuddyVerifiedRequest struct {
 
 func (x *SetBuddyVerifiedRequest) Reset() {
 	*x = SetBuddyVerifiedRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[20]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1916,7 +2014,7 @@ func (x *SetBuddyVerifiedRequest) String() string {
 func (*SetBuddyVerifiedRequest) ProtoMessage() {}
 
 func (x *SetBuddyVerifiedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[20]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1929,7 +2027,7 @@ func (x *SetBuddyVerifiedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBuddyVerifiedRequest.ProtoReflect.Descriptor instead.
 func (*SetBuddyVerifiedRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{20}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SetBuddyVerifiedRequest) GetBuddy() string {
@@ -1955,7 +2053,7 @@ type GetSafetyNumberRequest struct {
 
 func (x *GetSafetyNumberRequest) Reset() {
 	*x = GetSafetyNumberRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[21]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1967,7 +2065,7 @@ func (x *GetSafetyNumberRequest) String() string {
 func (*GetSafetyNumberRequest) ProtoMessage() {}
 
 func (x *GetSafetyNumberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[21]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1980,7 +2078,7 @@ func (x *GetSafetyNumberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSafetyNumberRequest.ProtoReflect.Descriptor instead.
 func (*GetSafetyNumberRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{21}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetSafetyNumberRequest) GetBuddy() string {
@@ -2000,7 +2098,7 @@ type SafetyNumber struct {
 
 func (x *SafetyNumber) Reset() {
 	*x = SafetyNumber{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[22]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2012,7 +2110,7 @@ func (x *SafetyNumber) String() string {
 func (*SafetyNumber) ProtoMessage() {}
 
 func (x *SafetyNumber) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[22]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2025,7 +2123,7 @@ func (x *SafetyNumber) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SafetyNumber.ProtoReflect.Descriptor instead.
 func (*SafetyNumber) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{22}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SafetyNumber) GetSafetyNumber() string {
@@ -2051,7 +2149,7 @@ type CheckHandleRequest struct {
 
 func (x *CheckHandleRequest) Reset() {
 	*x = CheckHandleRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[23]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2063,7 +2161,7 @@ func (x *CheckHandleRequest) String() string {
 func (*CheckHandleRequest) ProtoMessage() {}
 
 func (x *CheckHandleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[23]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2076,7 +2174,7 @@ func (x *CheckHandleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckHandleRequest.ProtoReflect.Descriptor instead.
 func (*CheckHandleRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{23}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CheckHandleRequest) GetBuddy() string {
@@ -2096,7 +2194,7 @@ type CheckHandleResponse struct {
 
 func (x *CheckHandleResponse) Reset() {
 	*x = CheckHandleResponse{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[24]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2108,7 +2206,7 @@ func (x *CheckHandleResponse) String() string {
 func (*CheckHandleResponse) ProtoMessage() {}
 
 func (x *CheckHandleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[24]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2121,7 +2219,7 @@ func (x *CheckHandleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckHandleResponse.ProtoReflect.Descriptor instead.
 func (*CheckHandleResponse) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{24}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CheckHandleResponse) GetBuddy() *Buddy {
@@ -2150,7 +2248,7 @@ type SendIMRequest struct {
 
 func (x *SendIMRequest) Reset() {
 	*x = SendIMRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[25]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2162,7 +2260,7 @@ func (x *SendIMRequest) String() string {
 func (*SendIMRequest) ProtoMessage() {}
 
 func (x *SendIMRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[25]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2175,7 +2273,7 @@ func (x *SendIMRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendIMRequest.ProtoReflect.Descriptor instead.
 func (*SendIMRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{25}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SendIMRequest) GetBuddy() string {
@@ -2202,7 +2300,7 @@ type SendIMResponse struct {
 
 func (x *SendIMResponse) Reset() {
 	*x = SendIMResponse{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[26]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2214,7 +2312,7 @@ func (x *SendIMResponse) String() string {
 func (*SendIMResponse) ProtoMessage() {}
 
 func (x *SendIMResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[26]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2227,7 +2325,7 @@ func (x *SendIMResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendIMResponse.ProtoReflect.Descriptor instead.
 func (*SendIMResponse) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{26}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SendIMResponse) GetMsgId() string {
@@ -2267,7 +2365,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[27]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2279,7 +2377,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[27]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2292,7 +2390,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{27}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Message) GetMsgId() string {
@@ -2381,7 +2479,7 @@ type MessageUpdate struct {
 
 func (x *MessageUpdate) Reset() {
 	*x = MessageUpdate{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[28]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2393,7 +2491,7 @@ func (x *MessageUpdate) String() string {
 func (*MessageUpdate) ProtoMessage() {}
 
 func (x *MessageUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[28]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2406,7 +2504,7 @@ func (x *MessageUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MessageUpdate.ProtoReflect.Descriptor instead.
 func (*MessageUpdate) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{28}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *MessageUpdate) GetMsgId() string {
@@ -2461,7 +2559,7 @@ type HistoryRequest struct {
 
 func (x *HistoryRequest) Reset() {
 	*x = HistoryRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[29]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2473,7 +2571,7 @@ func (x *HistoryRequest) String() string {
 func (*HistoryRequest) ProtoMessage() {}
 
 func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[29]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2486,7 +2584,7 @@ func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryRequest.ProtoReflect.Descriptor instead.
 func (*HistoryRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{29}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *HistoryRequest) GetBuddy() string {
@@ -2512,7 +2610,7 @@ type HistoryResponse struct {
 
 func (x *HistoryResponse) Reset() {
 	*x = HistoryResponse{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[30]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2524,7 +2622,7 @@ func (x *HistoryResponse) String() string {
 func (*HistoryResponse) ProtoMessage() {}
 
 func (x *HistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[30]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2537,7 +2635,7 @@ func (x *HistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryResponse.ProtoReflect.Descriptor instead.
 func (*HistoryResponse) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{30}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *HistoryResponse) GetMessages() []*Message {
@@ -2566,7 +2664,7 @@ type Presence struct {
 
 func (x *Presence) Reset() {
 	*x = Presence{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[31]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2578,7 +2676,7 @@ func (x *Presence) String() string {
 func (*Presence) ProtoMessage() {}
 
 func (x *Presence) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[31]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2591,7 +2689,7 @@ func (x *Presence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Presence.ProtoReflect.Descriptor instead.
 func (*Presence) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{31}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Presence) GetState() PresenceState {
@@ -2639,7 +2737,7 @@ type SetPresenceRequest struct {
 
 func (x *SetPresenceRequest) Reset() {
 	*x = SetPresenceRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[32]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2651,7 +2749,7 @@ func (x *SetPresenceRequest) String() string {
 func (*SetPresenceRequest) ProtoMessage() {}
 
 func (x *SetPresenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[32]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2664,7 +2762,7 @@ func (x *SetPresenceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPresenceRequest.ProtoReflect.Descriptor instead.
 func (*SetPresenceRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{32}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SetPresenceRequest) GetState() PresenceState {
@@ -2692,7 +2790,7 @@ type ActivityRequest struct {
 
 func (x *ActivityRequest) Reset() {
 	*x = ActivityRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[33]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2704,7 +2802,7 @@ func (x *ActivityRequest) String() string {
 func (*ActivityRequest) ProtoMessage() {}
 
 func (x *ActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[33]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2717,7 +2815,7 @@ func (x *ActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityRequest.ProtoReflect.Descriptor instead.
 func (*ActivityRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{33}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ActivityRequest) GetAt() *timestamppb.Timestamp {
@@ -2735,7 +2833,7 @@ type ActivityResponse struct {
 
 func (x *ActivityResponse) Reset() {
 	*x = ActivityResponse{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[34]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2747,7 +2845,7 @@ func (x *ActivityResponse) String() string {
 func (*ActivityResponse) ProtoMessage() {}
 
 func (x *ActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[34]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2760,7 +2858,7 @@ func (x *ActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityResponse.ProtoReflect.Descriptor instead.
 func (*ActivityResponse) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{34}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{36}
 }
 
 type SubscribeEventsRequest struct {
@@ -2771,7 +2869,7 @@ type SubscribeEventsRequest struct {
 
 func (x *SubscribeEventsRequest) Reset() {
 	*x = SubscribeEventsRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[35]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2783,7 +2881,7 @@ func (x *SubscribeEventsRequest) String() string {
 func (*SubscribeEventsRequest) ProtoMessage() {}
 
 func (x *SubscribeEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[35]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2796,7 +2894,7 @@ func (x *SubscribeEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeEventsRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeEventsRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{35}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{37}
 }
 
 type Event struct {
@@ -2823,7 +2921,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[36]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2835,7 +2933,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[36]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2848,7 +2946,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{36}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Event) GetSeq() uint64 {
@@ -3067,7 +3165,7 @@ type BuddyPresence struct {
 
 func (x *BuddyPresence) Reset() {
 	*x = BuddyPresence{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[37]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3079,7 +3177,7 @@ func (x *BuddyPresence) String() string {
 func (*BuddyPresence) ProtoMessage() {}
 
 func (x *BuddyPresence) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[37]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3092,7 +3190,7 @@ func (x *BuddyPresence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuddyPresence.ProtoReflect.Descriptor instead.
 func (*BuddyPresence) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{37}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *BuddyPresence) GetBuddy() *Buddy {
@@ -3146,7 +3244,7 @@ type Ready struct {
 
 func (x *Ready) Reset() {
 	*x = Ready{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[38]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3158,7 +3256,7 @@ func (x *Ready) String() string {
 func (*Ready) ProtoMessage() {}
 
 func (x *Ready) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[38]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3171,7 +3269,7 @@ func (x *Ready) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ready.ProtoReflect.Descriptor instead.
 func (*Ready) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{38}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{40}
 }
 
 type ExportBackupRequest struct {
@@ -3194,7 +3292,7 @@ type ExportBackupRequest struct {
 
 func (x *ExportBackupRequest) Reset() {
 	*x = ExportBackupRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[39]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3206,7 +3304,7 @@ func (x *ExportBackupRequest) String() string {
 func (*ExportBackupRequest) ProtoMessage() {}
 
 func (x *ExportBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[39]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3219,7 +3317,7 @@ func (x *ExportBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportBackupRequest.ProtoReflect.Descriptor instead.
 func (*ExportBackupRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{39}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ExportBackupRequest) GetPassphrase() []byte {
@@ -3265,7 +3363,7 @@ type ExportBackupResponse struct {
 
 func (x *ExportBackupResponse) Reset() {
 	*x = ExportBackupResponse{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[40]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3277,7 +3375,7 @@ func (x *ExportBackupResponse) String() string {
 func (*ExportBackupResponse) ProtoMessage() {}
 
 func (x *ExportBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[40]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3290,7 +3388,7 @@ func (x *ExportBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportBackupResponse.ProtoReflect.Descriptor instead.
 func (*ExportBackupResponse) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{40}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ExportBackupResponse) GetBackup() []byte {
@@ -3329,7 +3427,7 @@ type ShutdownRequest struct {
 
 func (x *ShutdownRequest) Reset() {
 	*x = ShutdownRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[41]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3341,7 +3439,7 @@ func (x *ShutdownRequest) String() string {
 func (*ShutdownRequest) ProtoMessage() {}
 
 func (x *ShutdownRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[41]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3354,7 +3452,7 @@ func (x *ShutdownRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutdownRequest.ProtoReflect.Descriptor instead.
 func (*ShutdownRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{41}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{43}
 }
 
 type ShutdownResponse struct {
@@ -3365,7 +3463,7 @@ type ShutdownResponse struct {
 
 func (x *ShutdownResponse) Reset() {
 	*x = ShutdownResponse{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[42]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3377,7 +3475,7 @@ func (x *ShutdownResponse) String() string {
 func (*ShutdownResponse) ProtoMessage() {}
 
 func (x *ShutdownResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[42]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3390,7 +3488,7 @@ func (x *ShutdownResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutdownResponse.ProtoReflect.Descriptor instead.
 func (*ShutdownResponse) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{42}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{44}
 }
 
 type GetMetricsRequest struct {
@@ -3401,7 +3499,7 @@ type GetMetricsRequest struct {
 
 func (x *GetMetricsRequest) Reset() {
 	*x = GetMetricsRequest{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[43]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3413,7 +3511,7 @@ func (x *GetMetricsRequest) String() string {
 func (*GetMetricsRequest) ProtoMessage() {}
 
 func (x *GetMetricsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[43]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3426,7 +3524,7 @@ func (x *GetMetricsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMetricsRequest.ProtoReflect.Descriptor instead.
 func (*GetMetricsRequest) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{43}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{45}
 }
 
 type Metrics struct {
@@ -3439,7 +3537,7 @@ type Metrics struct {
 
 func (x *Metrics) Reset() {
 	*x = Metrics{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[44]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3451,7 +3549,7 @@ func (x *Metrics) String() string {
 func (*Metrics) ProtoMessage() {}
 
 func (x *Metrics) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[44]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3464,7 +3562,7 @@ func (x *Metrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Metrics.ProtoReflect.Descriptor instead.
 func (*Metrics) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{44}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *Metrics) GetTakenAt() *timestamppb.Timestamp {
@@ -3495,7 +3593,7 @@ type MetricFamily struct {
 
 func (x *MetricFamily) Reset() {
 	*x = MetricFamily{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[45]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3507,7 +3605,7 @@ func (x *MetricFamily) String() string {
 func (*MetricFamily) ProtoMessage() {}
 
 func (x *MetricFamily) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[45]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3520,7 +3618,7 @@ func (x *MetricFamily) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricFamily.ProtoReflect.Descriptor instead.
 func (*MetricFamily) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{45}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *MetricFamily) GetName() string {
@@ -3561,7 +3659,7 @@ type MetricLabel struct {
 
 func (x *MetricLabel) Reset() {
 	*x = MetricLabel{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[46]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3573,7 +3671,7 @@ func (x *MetricLabel) String() string {
 func (*MetricLabel) ProtoMessage() {}
 
 func (x *MetricLabel) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[46]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3586,7 +3684,7 @@ func (x *MetricLabel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricLabel.ProtoReflect.Descriptor instead.
 func (*MetricLabel) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{46}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *MetricLabel) GetName() string {
@@ -3614,7 +3712,7 @@ type MetricSeries struct {
 
 func (x *MetricSeries) Reset() {
 	*x = MetricSeries{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[47]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3626,7 +3724,7 @@ func (x *MetricSeries) String() string {
 func (*MetricSeries) ProtoMessage() {}
 
 func (x *MetricSeries) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[47]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3639,7 +3737,7 @@ func (x *MetricSeries) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricSeries.ProtoReflect.Descriptor instead.
 func (*MetricSeries) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{47}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *MetricSeries) GetLabels() []*MetricLabel {
@@ -3676,7 +3774,7 @@ type MetricSummary struct {
 
 func (x *MetricSummary) Reset() {
 	*x = MetricSummary{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[48]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3688,7 +3786,7 @@ func (x *MetricSummary) String() string {
 func (*MetricSummary) ProtoMessage() {}
 
 func (x *MetricSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[48]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3701,7 +3799,7 @@ func (x *MetricSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricSummary.ProtoReflect.Descriptor instead.
 func (*MetricSummary) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{48}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *MetricSummary) GetCount() uint64 {
@@ -3749,7 +3847,7 @@ type MetricBucket struct {
 
 func (x *MetricBucket) Reset() {
 	*x = MetricBucket{}
-	mi := &file_openaim_api_v1_api_proto_msgTypes[49]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3761,7 +3859,7 @@ func (x *MetricBucket) String() string {
 func (*MetricBucket) ProtoMessage() {}
 
 func (x *MetricBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_openaim_api_v1_api_proto_msgTypes[49]
+	mi := &file_openaim_api_v1_api_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3774,7 +3872,7 @@ func (x *MetricBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricBucket.ProtoReflect.Descriptor instead.
 func (*MetricBucket) Descriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{49}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *MetricBucket) GetUpperBound() float64 {
@@ -3908,7 +4006,12 @@ const file_openaim_api_v1_api_proto_rawDesc = "" +
 	"\x05buddy\x18\x01 \x01(\tR\x05buddy\"\x16\n" +
 	"\x14DeclineBuddyResponse\")\n" +
 	"\x11BlockBuddyRequest\x12\x14\n" +
-	"\x05buddy\x18\x01 \x01(\tR\x05buddy\"}\n" +
+	"\x05buddy\x18\x01 \x01(\tR\x05buddy\"+\n" +
+	"\x13UnblockBuddyRequest\x12\x14\n" +
+	"\x05buddy\x18\x01 \x01(\tR\x05buddy\"H\n" +
+	"\x14ResendRequestRequest\x12\x14\n" +
+	"\x05buddy\x18\x01 \x01(\tR\x05buddy\x12\x1a\n" +
+	"\bgreeting\x18\x02 \x01(\tR\bgreeting\"}\n" +
 	"\x15SetBuddyLabelsRequest\x12\x14\n" +
 	"\x05buddy\x18\x01 \x01(\tR\x05buddy\x12\x1d\n" +
 	"\apetname\x18\x02 \x01(\tH\x00R\apetname\x88\x01\x01\x12\x19\n" +
@@ -4085,7 +4188,7 @@ const file_openaim_api_v1_api_proto_rawDesc = "" +
 	"\x17METRIC_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13METRIC_TYPE_COUNTER\x10\x01\x12\x15\n" +
 	"\x11METRIC_TYPE_GAUGE\x10\x02\x12\x17\n" +
-	"\x13METRIC_TYPE_SUMMARY\x10\x032\xd9\f\n" +
+	"\x13METRIC_TYPE_SUMMARY\x10\x032\xf3\r\n" +
 	"\x06Daemon\x12E\n" +
 	"\tGetStatus\x12 .openaim.api.v1.GetStatusRequest\x1a\x16.openaim.api.v1.Status\x12V\n" +
 	"\vListBuddies\x12\".openaim.api.v1.ListBuddiesRequest\x1a#.openaim.api.v1.ListBuddiesResponse\x12B\n" +
@@ -4094,7 +4197,9 @@ const file_openaim_api_v1_api_proto_rawDesc = "" +
 	"\vAcceptBuddy\x12\".openaim.api.v1.AcceptBuddyRequest\x1a\x15.openaim.api.v1.Buddy\x12Y\n" +
 	"\fDeclineBuddy\x12#.openaim.api.v1.DeclineBuddyRequest\x1a$.openaim.api.v1.DeclineBuddyResponse\x12F\n" +
 	"\n" +
-	"BlockBuddy\x12!.openaim.api.v1.BlockBuddyRequest\x1a\x15.openaim.api.v1.Buddy\x12N\n" +
+	"BlockBuddy\x12!.openaim.api.v1.BlockBuddyRequest\x1a\x15.openaim.api.v1.Buddy\x12J\n" +
+	"\fUnblockBuddy\x12#.openaim.api.v1.UnblockBuddyRequest\x1a\x15.openaim.api.v1.Buddy\x12L\n" +
+	"\rResendRequest\x12$.openaim.api.v1.ResendRequestRequest\x1a\x15.openaim.api.v1.Buddy\x12N\n" +
 	"\x0eSetBuddyLabels\x12%.openaim.api.v1.SetBuddyLabelsRequest\x1a\x15.openaim.api.v1.Buddy\x12V\n" +
 	"\vRemoveBuddy\x12\".openaim.api.v1.RemoveBuddyRequest\x1a#.openaim.api.v1.RemoveBuddyResponse\x12R\n" +
 	"\x10SetBuddyVerified\x12'.openaim.api.v1.SetBuddyVerifiedRequest\x1a\x15.openaim.api.v1.Buddy\x12W\n" +
@@ -4123,7 +4228,7 @@ func file_openaim_api_v1_api_proto_rawDescGZIP() []byte {
 }
 
 var file_openaim_api_v1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_openaim_api_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
+var file_openaim_api_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
 var file_openaim_api_v1_api_proto_goTypes = []any{
 	(BuddyState)(0),                 // 0: openaim.api.v1.BuddyState
 	(RequestState)(0),               // 1: openaim.api.v1.RequestState
@@ -4149,103 +4254,105 @@ var file_openaim_api_v1_api_proto_goTypes = []any{
 	(*DeclineBuddyRequest)(nil),     // 21: openaim.api.v1.DeclineBuddyRequest
 	(*DeclineBuddyResponse)(nil),    // 22: openaim.api.v1.DeclineBuddyResponse
 	(*BlockBuddyRequest)(nil),       // 23: openaim.api.v1.BlockBuddyRequest
-	(*SetBuddyLabelsRequest)(nil),   // 24: openaim.api.v1.SetBuddyLabelsRequest
-	(*RemoveBuddyRequest)(nil),      // 25: openaim.api.v1.RemoveBuddyRequest
-	(*RemoveBuddyResponse)(nil),     // 26: openaim.api.v1.RemoveBuddyResponse
-	(*SetBuddyVerifiedRequest)(nil), // 27: openaim.api.v1.SetBuddyVerifiedRequest
-	(*GetSafetyNumberRequest)(nil),  // 28: openaim.api.v1.GetSafetyNumberRequest
-	(*SafetyNumber)(nil),            // 29: openaim.api.v1.SafetyNumber
-	(*CheckHandleRequest)(nil),      // 30: openaim.api.v1.CheckHandleRequest
-	(*CheckHandleResponse)(nil),     // 31: openaim.api.v1.CheckHandleResponse
-	(*SendIMRequest)(nil),           // 32: openaim.api.v1.SendIMRequest
-	(*SendIMResponse)(nil),          // 33: openaim.api.v1.SendIMResponse
-	(*Message)(nil),                 // 34: openaim.api.v1.Message
-	(*MessageUpdate)(nil),           // 35: openaim.api.v1.MessageUpdate
-	(*HistoryRequest)(nil),          // 36: openaim.api.v1.HistoryRequest
-	(*HistoryResponse)(nil),         // 37: openaim.api.v1.HistoryResponse
-	(*Presence)(nil),                // 38: openaim.api.v1.Presence
-	(*SetPresenceRequest)(nil),      // 39: openaim.api.v1.SetPresenceRequest
-	(*ActivityRequest)(nil),         // 40: openaim.api.v1.ActivityRequest
-	(*ActivityResponse)(nil),        // 41: openaim.api.v1.ActivityResponse
-	(*SubscribeEventsRequest)(nil),  // 42: openaim.api.v1.SubscribeEventsRequest
-	(*Event)(nil),                   // 43: openaim.api.v1.Event
-	(*BuddyPresence)(nil),           // 44: openaim.api.v1.BuddyPresence
-	(*Ready)(nil),                   // 45: openaim.api.v1.Ready
-	(*ExportBackupRequest)(nil),     // 46: openaim.api.v1.ExportBackupRequest
-	(*ExportBackupResponse)(nil),    // 47: openaim.api.v1.ExportBackupResponse
-	(*ShutdownRequest)(nil),         // 48: openaim.api.v1.ShutdownRequest
-	(*ShutdownResponse)(nil),        // 49: openaim.api.v1.ShutdownResponse
-	(*GetMetricsRequest)(nil),       // 50: openaim.api.v1.GetMetricsRequest
-	(*Metrics)(nil),                 // 51: openaim.api.v1.Metrics
-	(*MetricFamily)(nil),            // 52: openaim.api.v1.MetricFamily
-	(*MetricLabel)(nil),             // 53: openaim.api.v1.MetricLabel
-	(*MetricSeries)(nil),            // 54: openaim.api.v1.MetricSeries
-	(*MetricSummary)(nil),           // 55: openaim.api.v1.MetricSummary
-	(*MetricBucket)(nil),            // 56: openaim.api.v1.MetricBucket
-	(*timestamppb.Timestamp)(nil),   // 57: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),     // 58: google.protobuf.Duration
+	(*UnblockBuddyRequest)(nil),     // 24: openaim.api.v1.UnblockBuddyRequest
+	(*ResendRequestRequest)(nil),    // 25: openaim.api.v1.ResendRequestRequest
+	(*SetBuddyLabelsRequest)(nil),   // 26: openaim.api.v1.SetBuddyLabelsRequest
+	(*RemoveBuddyRequest)(nil),      // 27: openaim.api.v1.RemoveBuddyRequest
+	(*RemoveBuddyResponse)(nil),     // 28: openaim.api.v1.RemoveBuddyResponse
+	(*SetBuddyVerifiedRequest)(nil), // 29: openaim.api.v1.SetBuddyVerifiedRequest
+	(*GetSafetyNumberRequest)(nil),  // 30: openaim.api.v1.GetSafetyNumberRequest
+	(*SafetyNumber)(nil),            // 31: openaim.api.v1.SafetyNumber
+	(*CheckHandleRequest)(nil),      // 32: openaim.api.v1.CheckHandleRequest
+	(*CheckHandleResponse)(nil),     // 33: openaim.api.v1.CheckHandleResponse
+	(*SendIMRequest)(nil),           // 34: openaim.api.v1.SendIMRequest
+	(*SendIMResponse)(nil),          // 35: openaim.api.v1.SendIMResponse
+	(*Message)(nil),                 // 36: openaim.api.v1.Message
+	(*MessageUpdate)(nil),           // 37: openaim.api.v1.MessageUpdate
+	(*HistoryRequest)(nil),          // 38: openaim.api.v1.HistoryRequest
+	(*HistoryResponse)(nil),         // 39: openaim.api.v1.HistoryResponse
+	(*Presence)(nil),                // 40: openaim.api.v1.Presence
+	(*SetPresenceRequest)(nil),      // 41: openaim.api.v1.SetPresenceRequest
+	(*ActivityRequest)(nil),         // 42: openaim.api.v1.ActivityRequest
+	(*ActivityResponse)(nil),        // 43: openaim.api.v1.ActivityResponse
+	(*SubscribeEventsRequest)(nil),  // 44: openaim.api.v1.SubscribeEventsRequest
+	(*Event)(nil),                   // 45: openaim.api.v1.Event
+	(*BuddyPresence)(nil),           // 46: openaim.api.v1.BuddyPresence
+	(*Ready)(nil),                   // 47: openaim.api.v1.Ready
+	(*ExportBackupRequest)(nil),     // 48: openaim.api.v1.ExportBackupRequest
+	(*ExportBackupResponse)(nil),    // 49: openaim.api.v1.ExportBackupResponse
+	(*ShutdownRequest)(nil),         // 50: openaim.api.v1.ShutdownRequest
+	(*ShutdownResponse)(nil),        // 51: openaim.api.v1.ShutdownResponse
+	(*GetMetricsRequest)(nil),       // 52: openaim.api.v1.GetMetricsRequest
+	(*Metrics)(nil),                 // 53: openaim.api.v1.Metrics
+	(*MetricFamily)(nil),            // 54: openaim.api.v1.MetricFamily
+	(*MetricLabel)(nil),             // 55: openaim.api.v1.MetricLabel
+	(*MetricSeries)(nil),            // 56: openaim.api.v1.MetricSeries
+	(*MetricSummary)(nil),           // 57: openaim.api.v1.MetricSummary
+	(*MetricBucket)(nil),            // 58: openaim.api.v1.MetricBucket
+	(*timestamppb.Timestamp)(nil),   // 59: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),     // 60: google.protobuf.Duration
 }
 var file_openaim_api_v1_api_proto_depIdxs = []int32{
-	57, // 0: openaim.api.v1.Status.started_at:type_name -> google.protobuf.Timestamp
-	58, // 1: openaim.api.v1.Status.uptime:type_name -> google.protobuf.Duration
+	59, // 0: openaim.api.v1.Status.started_at:type_name -> google.protobuf.Timestamp
+	60, // 1: openaim.api.v1.Status.uptime:type_name -> google.protobuf.Duration
 	11, // 2: openaim.api.v1.Status.buddies:type_name -> openaim.api.v1.BuddyCounts
-	38, // 3: openaim.api.v1.Status.presence:type_name -> openaim.api.v1.Presence
+	40, // 3: openaim.api.v1.Status.presence:type_name -> openaim.api.v1.Presence
 	9,  // 4: openaim.api.v1.Status.network:type_name -> openaim.api.v1.NetworkStatus
 	10, // 5: openaim.api.v1.NetworkStatus.relays:type_name -> openaim.api.v1.RelayStatus
-	57, // 6: openaim.api.v1.RelayStatus.last_attempt:type_name -> google.protobuf.Timestamp
-	57, // 7: openaim.api.v1.RelayStatus.expires:type_name -> google.protobuf.Timestamp
+	59, // 6: openaim.api.v1.RelayStatus.last_attempt:type_name -> google.protobuf.Timestamp
+	59, // 7: openaim.api.v1.RelayStatus.expires:type_name -> google.protobuf.Timestamp
 	0,  // 8: openaim.api.v1.Buddy.state:type_name -> openaim.api.v1.BuddyState
-	57, // 9: openaim.api.v1.Buddy.added_at:type_name -> google.protobuf.Timestamp
-	38, // 10: openaim.api.v1.Buddy.presence:type_name -> openaim.api.v1.Presence
+	59, // 9: openaim.api.v1.Buddy.added_at:type_name -> google.protobuf.Timestamp
+	40, // 10: openaim.api.v1.Buddy.presence:type_name -> openaim.api.v1.Presence
 	2,  // 11: openaim.api.v1.Buddy.handle_status:type_name -> openaim.api.v1.HandleStatus
 	2,  // 12: openaim.api.v1.Buddy.handle_last_result:type_name -> openaim.api.v1.HandleStatus
-	57, // 13: openaim.api.v1.Buddy.handle_checked_at:type_name -> google.protobuf.Timestamp
-	57, // 14: openaim.api.v1.Buddy.handle_next_check_at:type_name -> google.protobuf.Timestamp
+	59, // 13: openaim.api.v1.Buddy.handle_checked_at:type_name -> google.protobuf.Timestamp
+	59, // 14: openaim.api.v1.Buddy.handle_next_check_at:type_name -> google.protobuf.Timestamp
 	13, // 15: openaim.api.v1.Buddy.request:type_name -> openaim.api.v1.BuddyRequestInfo
 	14, // 16: openaim.api.v1.Buddy.outgoing_request:type_name -> openaim.api.v1.OutgoingRequest
-	57, // 17: openaim.api.v1.BuddyRequestInfo.first_received_at:type_name -> google.protobuf.Timestamp
-	57, // 18: openaim.api.v1.BuddyRequestInfo.last_received_at:type_name -> google.protobuf.Timestamp
-	57, // 19: openaim.api.v1.BuddyRequestInfo.sent_at:type_name -> google.protobuf.Timestamp
+	59, // 17: openaim.api.v1.BuddyRequestInfo.first_received_at:type_name -> google.protobuf.Timestamp
+	59, // 18: openaim.api.v1.BuddyRequestInfo.last_received_at:type_name -> google.protobuf.Timestamp
+	59, // 19: openaim.api.v1.BuddyRequestInfo.sent_at:type_name -> google.protobuf.Timestamp
 	1,  // 20: openaim.api.v1.OutgoingRequest.state:type_name -> openaim.api.v1.RequestState
-	57, // 21: openaim.api.v1.OutgoingRequest.created_at:type_name -> google.protobuf.Timestamp
-	57, // 22: openaim.api.v1.OutgoingRequest.last_attempt_at:type_name -> google.protobuf.Timestamp
+	59, // 21: openaim.api.v1.OutgoingRequest.created_at:type_name -> google.protobuf.Timestamp
+	59, // 22: openaim.api.v1.OutgoingRequest.last_attempt_at:type_name -> google.protobuf.Timestamp
 	12, // 23: openaim.api.v1.ListBuddiesResponse.buddies:type_name -> openaim.api.v1.Buddy
 	12, // 24: openaim.api.v1.SafetyNumber.buddy:type_name -> openaim.api.v1.Buddy
 	12, // 25: openaim.api.v1.CheckHandleResponse.buddy:type_name -> openaim.api.v1.Buddy
 	2,  // 26: openaim.api.v1.CheckHandleResponse.result:type_name -> openaim.api.v1.HandleStatus
-	34, // 27: openaim.api.v1.SendIMResponse.message:type_name -> openaim.api.v1.Message
+	36, // 27: openaim.api.v1.SendIMResponse.message:type_name -> openaim.api.v1.Message
 	3,  // 28: openaim.api.v1.Message.direction:type_name -> openaim.api.v1.Direction
-	57, // 29: openaim.api.v1.Message.sent_at:type_name -> google.protobuf.Timestamp
-	57, // 30: openaim.api.v1.Message.received_at:type_name -> google.protobuf.Timestamp
+	59, // 29: openaim.api.v1.Message.sent_at:type_name -> google.protobuf.Timestamp
+	59, // 30: openaim.api.v1.Message.received_at:type_name -> google.protobuf.Timestamp
 	4,  // 31: openaim.api.v1.Message.delivery:type_name -> openaim.api.v1.DeliveryState
 	4,  // 32: openaim.api.v1.MessageUpdate.delivery:type_name -> openaim.api.v1.DeliveryState
-	34, // 33: openaim.api.v1.HistoryResponse.messages:type_name -> openaim.api.v1.Message
+	36, // 33: openaim.api.v1.HistoryResponse.messages:type_name -> openaim.api.v1.Message
 	5,  // 34: openaim.api.v1.Presence.state:type_name -> openaim.api.v1.PresenceState
-	57, // 35: openaim.api.v1.Presence.since:type_name -> google.protobuf.Timestamp
+	59, // 35: openaim.api.v1.Presence.since:type_name -> google.protobuf.Timestamp
 	5,  // 36: openaim.api.v1.SetPresenceRequest.state:type_name -> openaim.api.v1.PresenceState
-	57, // 37: openaim.api.v1.ActivityRequest.at:type_name -> google.protobuf.Timestamp
-	57, // 38: openaim.api.v1.Event.time:type_name -> google.protobuf.Timestamp
-	45, // 39: openaim.api.v1.Event.ready:type_name -> openaim.api.v1.Ready
+	59, // 37: openaim.api.v1.ActivityRequest.at:type_name -> google.protobuf.Timestamp
+	59, // 38: openaim.api.v1.Event.time:type_name -> google.protobuf.Timestamp
+	47, // 39: openaim.api.v1.Event.ready:type_name -> openaim.api.v1.Ready
 	12, // 40: openaim.api.v1.Event.buddy_added:type_name -> openaim.api.v1.Buddy
 	12, // 41: openaim.api.v1.Event.buddy_changed:type_name -> openaim.api.v1.Buddy
 	12, // 42: openaim.api.v1.Event.buddy_removed:type_name -> openaim.api.v1.Buddy
-	34, // 43: openaim.api.v1.Event.message_queued:type_name -> openaim.api.v1.Message
-	34, // 44: openaim.api.v1.Event.message_received:type_name -> openaim.api.v1.Message
-	38, // 45: openaim.api.v1.Event.presence_changed:type_name -> openaim.api.v1.Presence
+	36, // 43: openaim.api.v1.Event.message_queued:type_name -> openaim.api.v1.Message
+	36, // 44: openaim.api.v1.Event.message_received:type_name -> openaim.api.v1.Message
+	40, // 45: openaim.api.v1.Event.presence_changed:type_name -> openaim.api.v1.Presence
 	12, // 46: openaim.api.v1.Event.buddy_handle_warning:type_name -> openaim.api.v1.Buddy
 	12, // 47: openaim.api.v1.Event.buddy_request:type_name -> openaim.api.v1.Buddy
-	44, // 48: openaim.api.v1.Event.buddy_presence:type_name -> openaim.api.v1.BuddyPresence
-	35, // 49: openaim.api.v1.Event.message_updated:type_name -> openaim.api.v1.MessageUpdate
+	46, // 48: openaim.api.v1.Event.buddy_presence:type_name -> openaim.api.v1.BuddyPresence
+	37, // 49: openaim.api.v1.Event.message_updated:type_name -> openaim.api.v1.MessageUpdate
 	12, // 50: openaim.api.v1.BuddyPresence.buddy:type_name -> openaim.api.v1.Buddy
 	5,  // 51: openaim.api.v1.BuddyPresence.from:type_name -> openaim.api.v1.PresenceState
 	5,  // 52: openaim.api.v1.BuddyPresence.to:type_name -> openaim.api.v1.PresenceState
-	57, // 53: openaim.api.v1.Metrics.taken_at:type_name -> google.protobuf.Timestamp
-	52, // 54: openaim.api.v1.Metrics.families:type_name -> openaim.api.v1.MetricFamily
+	59, // 53: openaim.api.v1.Metrics.taken_at:type_name -> google.protobuf.Timestamp
+	54, // 54: openaim.api.v1.Metrics.families:type_name -> openaim.api.v1.MetricFamily
 	6,  // 55: openaim.api.v1.MetricFamily.type:type_name -> openaim.api.v1.MetricType
-	54, // 56: openaim.api.v1.MetricFamily.series:type_name -> openaim.api.v1.MetricSeries
-	53, // 57: openaim.api.v1.MetricSeries.labels:type_name -> openaim.api.v1.MetricLabel
-	55, // 58: openaim.api.v1.MetricSeries.summary:type_name -> openaim.api.v1.MetricSummary
-	56, // 59: openaim.api.v1.MetricSummary.buckets:type_name -> openaim.api.v1.MetricBucket
+	56, // 56: openaim.api.v1.MetricFamily.series:type_name -> openaim.api.v1.MetricSeries
+	55, // 57: openaim.api.v1.MetricSeries.labels:type_name -> openaim.api.v1.MetricLabel
+	57, // 58: openaim.api.v1.MetricSeries.summary:type_name -> openaim.api.v1.MetricSummary
+	58, // 59: openaim.api.v1.MetricSummary.buckets:type_name -> openaim.api.v1.MetricBucket
 	7,  // 60: openaim.api.v1.Daemon.GetStatus:input_type -> openaim.api.v1.GetStatusRequest
 	15, // 61: openaim.api.v1.Daemon.ListBuddies:input_type -> openaim.api.v1.ListBuddiesRequest
 	17, // 62: openaim.api.v1.Daemon.AddBuddy:input_type -> openaim.api.v1.AddBuddyRequest
@@ -4253,41 +4360,45 @@ var file_openaim_api_v1_api_proto_depIdxs = []int32{
 	20, // 64: openaim.api.v1.Daemon.AcceptBuddy:input_type -> openaim.api.v1.AcceptBuddyRequest
 	21, // 65: openaim.api.v1.Daemon.DeclineBuddy:input_type -> openaim.api.v1.DeclineBuddyRequest
 	23, // 66: openaim.api.v1.Daemon.BlockBuddy:input_type -> openaim.api.v1.BlockBuddyRequest
-	24, // 67: openaim.api.v1.Daemon.SetBuddyLabels:input_type -> openaim.api.v1.SetBuddyLabelsRequest
-	25, // 68: openaim.api.v1.Daemon.RemoveBuddy:input_type -> openaim.api.v1.RemoveBuddyRequest
-	27, // 69: openaim.api.v1.Daemon.SetBuddyVerified:input_type -> openaim.api.v1.SetBuddyVerifiedRequest
-	28, // 70: openaim.api.v1.Daemon.GetSafetyNumber:input_type -> openaim.api.v1.GetSafetyNumberRequest
-	30, // 71: openaim.api.v1.Daemon.CheckHandle:input_type -> openaim.api.v1.CheckHandleRequest
-	32, // 72: openaim.api.v1.Daemon.SendIM:input_type -> openaim.api.v1.SendIMRequest
-	36, // 73: openaim.api.v1.Daemon.History:input_type -> openaim.api.v1.HistoryRequest
-	39, // 74: openaim.api.v1.Daemon.SetPresence:input_type -> openaim.api.v1.SetPresenceRequest
-	40, // 75: openaim.api.v1.Daemon.Activity:input_type -> openaim.api.v1.ActivityRequest
-	42, // 76: openaim.api.v1.Daemon.SubscribeEvents:input_type -> openaim.api.v1.SubscribeEventsRequest
-	46, // 77: openaim.api.v1.Daemon.ExportBackup:input_type -> openaim.api.v1.ExportBackupRequest
-	48, // 78: openaim.api.v1.Daemon.Shutdown:input_type -> openaim.api.v1.ShutdownRequest
-	50, // 79: openaim.api.v1.Daemon.GetMetrics:input_type -> openaim.api.v1.GetMetricsRequest
-	8,  // 80: openaim.api.v1.Daemon.GetStatus:output_type -> openaim.api.v1.Status
-	16, // 81: openaim.api.v1.Daemon.ListBuddies:output_type -> openaim.api.v1.ListBuddiesResponse
-	12, // 82: openaim.api.v1.Daemon.AddBuddy:output_type -> openaim.api.v1.Buddy
-	19, // 83: openaim.api.v1.Daemon.CreateInvite:output_type -> openaim.api.v1.CreateInviteResponse
-	12, // 84: openaim.api.v1.Daemon.AcceptBuddy:output_type -> openaim.api.v1.Buddy
-	22, // 85: openaim.api.v1.Daemon.DeclineBuddy:output_type -> openaim.api.v1.DeclineBuddyResponse
-	12, // 86: openaim.api.v1.Daemon.BlockBuddy:output_type -> openaim.api.v1.Buddy
-	12, // 87: openaim.api.v1.Daemon.SetBuddyLabels:output_type -> openaim.api.v1.Buddy
-	26, // 88: openaim.api.v1.Daemon.RemoveBuddy:output_type -> openaim.api.v1.RemoveBuddyResponse
-	12, // 89: openaim.api.v1.Daemon.SetBuddyVerified:output_type -> openaim.api.v1.Buddy
-	29, // 90: openaim.api.v1.Daemon.GetSafetyNumber:output_type -> openaim.api.v1.SafetyNumber
-	31, // 91: openaim.api.v1.Daemon.CheckHandle:output_type -> openaim.api.v1.CheckHandleResponse
-	33, // 92: openaim.api.v1.Daemon.SendIM:output_type -> openaim.api.v1.SendIMResponse
-	37, // 93: openaim.api.v1.Daemon.History:output_type -> openaim.api.v1.HistoryResponse
-	38, // 94: openaim.api.v1.Daemon.SetPresence:output_type -> openaim.api.v1.Presence
-	41, // 95: openaim.api.v1.Daemon.Activity:output_type -> openaim.api.v1.ActivityResponse
-	43, // 96: openaim.api.v1.Daemon.SubscribeEvents:output_type -> openaim.api.v1.Event
-	47, // 97: openaim.api.v1.Daemon.ExportBackup:output_type -> openaim.api.v1.ExportBackupResponse
-	49, // 98: openaim.api.v1.Daemon.Shutdown:output_type -> openaim.api.v1.ShutdownResponse
-	51, // 99: openaim.api.v1.Daemon.GetMetrics:output_type -> openaim.api.v1.Metrics
-	80, // [80:100] is the sub-list for method output_type
-	60, // [60:80] is the sub-list for method input_type
+	24, // 67: openaim.api.v1.Daemon.UnblockBuddy:input_type -> openaim.api.v1.UnblockBuddyRequest
+	25, // 68: openaim.api.v1.Daemon.ResendRequest:input_type -> openaim.api.v1.ResendRequestRequest
+	26, // 69: openaim.api.v1.Daemon.SetBuddyLabels:input_type -> openaim.api.v1.SetBuddyLabelsRequest
+	27, // 70: openaim.api.v1.Daemon.RemoveBuddy:input_type -> openaim.api.v1.RemoveBuddyRequest
+	29, // 71: openaim.api.v1.Daemon.SetBuddyVerified:input_type -> openaim.api.v1.SetBuddyVerifiedRequest
+	30, // 72: openaim.api.v1.Daemon.GetSafetyNumber:input_type -> openaim.api.v1.GetSafetyNumberRequest
+	32, // 73: openaim.api.v1.Daemon.CheckHandle:input_type -> openaim.api.v1.CheckHandleRequest
+	34, // 74: openaim.api.v1.Daemon.SendIM:input_type -> openaim.api.v1.SendIMRequest
+	38, // 75: openaim.api.v1.Daemon.History:input_type -> openaim.api.v1.HistoryRequest
+	41, // 76: openaim.api.v1.Daemon.SetPresence:input_type -> openaim.api.v1.SetPresenceRequest
+	42, // 77: openaim.api.v1.Daemon.Activity:input_type -> openaim.api.v1.ActivityRequest
+	44, // 78: openaim.api.v1.Daemon.SubscribeEvents:input_type -> openaim.api.v1.SubscribeEventsRequest
+	48, // 79: openaim.api.v1.Daemon.ExportBackup:input_type -> openaim.api.v1.ExportBackupRequest
+	50, // 80: openaim.api.v1.Daemon.Shutdown:input_type -> openaim.api.v1.ShutdownRequest
+	52, // 81: openaim.api.v1.Daemon.GetMetrics:input_type -> openaim.api.v1.GetMetricsRequest
+	8,  // 82: openaim.api.v1.Daemon.GetStatus:output_type -> openaim.api.v1.Status
+	16, // 83: openaim.api.v1.Daemon.ListBuddies:output_type -> openaim.api.v1.ListBuddiesResponse
+	12, // 84: openaim.api.v1.Daemon.AddBuddy:output_type -> openaim.api.v1.Buddy
+	19, // 85: openaim.api.v1.Daemon.CreateInvite:output_type -> openaim.api.v1.CreateInviteResponse
+	12, // 86: openaim.api.v1.Daemon.AcceptBuddy:output_type -> openaim.api.v1.Buddy
+	22, // 87: openaim.api.v1.Daemon.DeclineBuddy:output_type -> openaim.api.v1.DeclineBuddyResponse
+	12, // 88: openaim.api.v1.Daemon.BlockBuddy:output_type -> openaim.api.v1.Buddy
+	12, // 89: openaim.api.v1.Daemon.UnblockBuddy:output_type -> openaim.api.v1.Buddy
+	12, // 90: openaim.api.v1.Daemon.ResendRequest:output_type -> openaim.api.v1.Buddy
+	12, // 91: openaim.api.v1.Daemon.SetBuddyLabels:output_type -> openaim.api.v1.Buddy
+	28, // 92: openaim.api.v1.Daemon.RemoveBuddy:output_type -> openaim.api.v1.RemoveBuddyResponse
+	12, // 93: openaim.api.v1.Daemon.SetBuddyVerified:output_type -> openaim.api.v1.Buddy
+	31, // 94: openaim.api.v1.Daemon.GetSafetyNumber:output_type -> openaim.api.v1.SafetyNumber
+	33, // 95: openaim.api.v1.Daemon.CheckHandle:output_type -> openaim.api.v1.CheckHandleResponse
+	35, // 96: openaim.api.v1.Daemon.SendIM:output_type -> openaim.api.v1.SendIMResponse
+	39, // 97: openaim.api.v1.Daemon.History:output_type -> openaim.api.v1.HistoryResponse
+	40, // 98: openaim.api.v1.Daemon.SetPresence:output_type -> openaim.api.v1.Presence
+	43, // 99: openaim.api.v1.Daemon.Activity:output_type -> openaim.api.v1.ActivityResponse
+	45, // 100: openaim.api.v1.Daemon.SubscribeEvents:output_type -> openaim.api.v1.Event
+	49, // 101: openaim.api.v1.Daemon.ExportBackup:output_type -> openaim.api.v1.ExportBackupResponse
+	51, // 102: openaim.api.v1.Daemon.Shutdown:output_type -> openaim.api.v1.ShutdownResponse
+	53, // 103: openaim.api.v1.Daemon.GetMetrics:output_type -> openaim.api.v1.Metrics
+	82, // [82:104] is the sub-list for method output_type
+	60, // [60:82] is the sub-list for method input_type
 	60, // [60:60] is the sub-list for extension type_name
 	60, // [60:60] is the sub-list for extension extendee
 	0,  // [0:60] is the sub-list for field type_name
@@ -4298,8 +4409,8 @@ func file_openaim_api_v1_api_proto_init() {
 	if File_openaim_api_v1_api_proto != nil {
 		return
 	}
-	file_openaim_api_v1_api_proto_msgTypes[17].OneofWrappers = []any{}
-	file_openaim_api_v1_api_proto_msgTypes[36].OneofWrappers = []any{
+	file_openaim_api_v1_api_proto_msgTypes[19].OneofWrappers = []any{}
+	file_openaim_api_v1_api_proto_msgTypes[38].OneofWrappers = []any{
 		(*Event_Ready)(nil),
 		(*Event_BuddyAdded)(nil),
 		(*Event_BuddyChanged)(nil),
@@ -4318,7 +4429,7 @@ func file_openaim_api_v1_api_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_openaim_api_v1_api_proto_rawDesc), len(file_openaim_api_v1_api_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   50,
+			NumMessages:   52,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

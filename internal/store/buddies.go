@@ -32,6 +32,10 @@ type Buddy struct {
 	Verified    bool
 	RecoveryKey *identity.PublicKey // pinned when they were added, if known
 	AddedAt     time.Time
+	// BlockedFrom is, for a blocked buddy, the state it was in when blocked
+	// (unblocking returns it there); "" otherwise, and for buddies blocked
+	// before migration 0006.
+	BlockedFrom BuddyState
 }
 
 // ErrDuplicate is returned when adding a buddy whose key is already stored.
@@ -62,21 +66,21 @@ func (s *Store) AddBuddy(ctx context.Context, b Buddy) (int64, error) {
 	return res.LastInsertId()
 }
 
-const buddyCols = "id, ed_key, handle, petname, group_name, state, verified, recovery_key, added_at"
+const buddyCols = "id, ed_key, handle, petname, group_name, state, verified, recovery_key, added_at, blocked_from"
 
 func scanBuddy(row interface{ Scan(...any) error }) (Buddy, error) {
 	var b Buddy
 	var key, rk []byte
-	var handle, petname sql.NullString
+	var handle, petname, from sql.NullString
 	var added int64
-	if err := row.Scan(&b.ID, &key, &handle, &petname, &b.Group, &b.State, &b.Verified, &rk, &added); err != nil {
+	if err := row.Scan(&b.ID, &key, &handle, &petname, &b.Group, &b.State, &b.Verified, &rk, &added, &from); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return b, ErrNotFound
 		}
 		return b, err
 	}
 	copy(b.Key[:], key)
-	b.Handle, b.Petname = handle.String, petname.String
+	b.Handle, b.Petname, b.BlockedFrom = handle.String, petname.String, BuddyState(from.String)
 	if len(rk) == 32 {
 		var k identity.PublicKey
 		copy(k[:], rk)
@@ -114,9 +118,17 @@ func (s *Store) Buddies(ctx context.Context) ([]Buddy, error) {
 	return out, rows.Err()
 }
 
-// SetBuddyState changes a buddy's state.
+// SetBuddyState changes a buddy's state, forgetting the state a blocked
+// buddy was blocked from. Blocking goes through BlockBuddy, which records
+// it.
 func (s *Store) SetBuddyState(ctx context.Context, id int64, st BuddyState) error {
-	return s.update(ctx, "UPDATE buddies SET state = ? WHERE id = ?", string(st), id)
+	if st == Blocked {
+		return s.tx(ctx, func(tx *sql.Tx) error {
+			_, err := blockTx(ctx, tx, id, false)
+			return err
+		})
+	}
+	return s.update(ctx, "UPDATE buddies SET state = ?, blocked_from = NULL WHERE id = ?", string(st), id)
 }
 
 // SetBuddyVerified records that the user checked the buddy's key.

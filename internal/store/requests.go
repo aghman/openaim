@@ -132,13 +132,24 @@ func (s *Store) AddRequest(ctx context.Context, buddyID int64, r *OutRequest) er
 	return s.tx(ctx, func(tx *sql.Tx) error { return insertRequest(ctx, tx, buddyID, r) })
 }
 
+// ReplaceRequest stores a freshly sealed request to a buddy and, in the same
+// transaction, abandons (fails) the unanswered ones before it: they are
+// never sent again. It fills in r's ID and state.
+func (s *Store) ReplaceRequest(ctx context.Context, buddyID int64, r *OutRequest) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE request_out SET state = 'failed' WHERE buddy_id = ? AND state IN ('queued', 'sent')", buddyID); err != nil {
+			return err
+		}
+		return insertRequest(ctx, tx, buddyID, r)
+	})
+}
+
 const reqCols = "id, buddy_id, e, msg_id, layout, contact_hint, sent_ts, state, attempts, created_at, last_attempt, last_error"
 
-func (s *Store) requests(ctx context.Context, where string, args ...any) ([]*OutRequest, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+reqCols+" FROM request_out WHERE "+where+" ORDER BY id", args...)
-	if err != nil {
-		return nil, err
-	}
+// scanRequests reads request_out rows (reqCols, without frames) and closes
+// them.
+func scanRequests(rows *sql.Rows) ([]*OutRequest, error) {
+	defer rows.Close()
 	var out []*OutRequest
 	for rows.Next() {
 		var r OutRequest
@@ -148,7 +159,6 @@ func (s *Store) requests(ctx context.Context, where string, args ...any) ([]*Out
 		var created int64
 		var last sql.NullInt64
 		if err := rows.Scan(&r.ID, &r.BuddyID, &e, &id, &layout, &hint, &r.SentTS, &r.State, &r.Attempts, &created, &last, &lastErr); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		copy(r.E[:], e)
@@ -160,8 +170,16 @@ func (s *Store) requests(ctx context.Context, where string, args ...any) ([]*Out
 		}
 		out = append(out, &r)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	return out, rows.Err()
+}
+
+func (s *Store) requests(ctx context.Context, where string, args ...any) ([]*OutRequest, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+reqCols+" FROM request_out WHERE "+where+" ORDER BY id", args...)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanRequests(rows)
+	if err != nil {
 		return nil, err
 	}
 	// One connection: load frames after the first query's rows are closed.

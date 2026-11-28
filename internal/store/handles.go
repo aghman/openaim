@@ -204,7 +204,7 @@ const dueFrom = ` FROM buddies b LEFT JOIN handle_checks hc ON hc.buddy_id = b.i
 // checked are due at once.
 func (s *Store) DueHandleChecks(ctx context.Context, now time.Time, limit int) ([]Buddy, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT b.id, b.ed_key, b.handle, b.petname, b.group_name, b.state, b.verified, b.recovery_key, b.added_at"+
+		"SELECT b.id, b.ed_key, b.handle, b.petname, b.group_name, b.state, b.verified, b.recovery_key, b.added_at, b.blocked_from"+
 			dueFrom+" AND coalesce(hc.next_check, 0) <= ? ORDER BY coalesce(hc.next_check, 0), b.id LIMIT ?",
 		now.UnixMilli(), limit)
 	if err != nil {

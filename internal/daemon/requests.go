@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	ma "github.com/multiformats/go-multiaddr"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/aghman/openaim/internal/body"
@@ -49,6 +50,8 @@ var (
 	// ErrTooManyRequests: a request from a new key was dropped because
 	// Config.MaxPendingRequests are already waiting.
 	ErrTooManyRequests = errors.New("daemon: too many buddy requests waiting")
+	// ErrNotBlocked: UnblockBuddy on a buddy that isn't blocked.
+	ErrNotBlocked = errors.New("daemon: buddy is not blocked")
 )
 
 // DefaultMaxPendingRequests bounds pending_in buddies (requests waiting for
@@ -656,8 +659,8 @@ func (n *Node) DeclineBuddy(ctx context.Context, sel string) (store.Buddy, error
 // are no longer recognized, so they're dropped before any processing, their
 // requests are dropped, nothing more is sent to them, and our unanswered
 // requests to them are abandoned. Blocking an accepted buddy also rotates
-// our presence key, as removing one does (RemoveBuddy). Remove the buddy to
-// unblock.
+// our presence key, as removing one does (RemoveBuddy). The state they were
+// in is kept, for UnblockBuddy.
 func (n *Node) BlockBuddy(ctx context.Context, sel string) (store.Buddy, error) {
 	n.writeMu.Lock()
 	b, err := n.FindBuddy(ctx, sel)
@@ -705,6 +708,145 @@ func (n *Node) rotateAfterLeaving(ctx context.Context, rotate bool) []*pendingAc
 		n.log.Error("rotating the presence key failed; it is retried when the daemon next starts", "err", err)
 	}
 	return accs
+}
+
+// UnblockBuddy returns a blocked buddy to the state it was blocked from:
+//
+//   - accepted: their frames are recognized and their presence tracked
+//     again, and they're sent a BUDDY_ACCEPT with our current presence key
+//     (rotated when they were blocked) and reachability, as AcceptBuddy
+//     does.
+//   - pending_out: their BUDDY_ACCEPT is recognized again. Our requests to
+//     them were abandoned when they were blocked; ResendRequest asks again.
+//   - pending_in: their request waits for an answer again.
+//
+// Messages that blocking failed stay failed: send them again if wanted. A
+// buddy blocked before the daemon recorded the state (store migration 0006)
+// returns to pending_in, so nothing is shared with them until accepted.
+// ErrNotBlocked for a buddy that isn't blocked.
+func (n *Node) UnblockBuddy(ctx context.Context, sel string) (store.Buddy, error) {
+	n.writeMu.Lock()
+	b, err := n.FindBuddy(ctx, sel)
+	if err != nil {
+		n.writeMu.Unlock()
+		return b, err
+	}
+	if b.State != store.Blocked {
+		n.writeMu.Unlock()
+		return b, fmt.Errorf("%w: %s is %s", ErrNotBlocked, b.Key.KeyID(), b.State)
+	}
+	to := b.BlockedFrom
+	if to == "" {
+		to = store.PendingIn
+	}
+	var acc *pendingAccept
+	if to == store.Accepted {
+		if acc, err = n.acceptLocked(ctx, b); err != nil {
+			n.writeMu.Unlock()
+			return b, err
+		}
+		b = acc.buddy
+	} else {
+		if err := n.store.SetBuddyState(ctx, b.ID, to); err != nil {
+			n.writeMu.Unlock()
+			return b, err
+		}
+		b.State = to
+		if err := n.trackBuddy(b); err != nil {
+			n.writeMu.Unlock()
+			return b, err
+		}
+	}
+	b.BlockedFrom = ""
+	n.log.Info("buddy unblocked", "buddy", b.Key.KeyID(), "state", b.State)
+	n.events.publish(Event{Kind: EventBuddyChanged, Buddy: &b, HandleCheck: n.handleCheckOrNil(ctx, b), Details: n.detailsOrNil(ctx, b)})
+	n.writeMu.Unlock()
+	if acc != nil {
+		n.sendAccept(ctx, acc)
+	}
+	return b, nil
+}
+
+// ResendRequest asks a pending_out buddy again, for a request that went
+// unanswered or expired (RedeliverRequests gives up on requests older than
+// the acceptance window). A fresh BUDDY_REQUEST is sealed, with a new
+// ephemeral key and msg_id: a first contact is sealed once, and its frames
+// are never sealed again, so asking again is a new, unlinkable request. It
+// is stored in place of the unanswered ones, which are abandoned and never
+// sent again, then handed to the transports, like AddBuddyWith's. It goes
+// where the latest request went (its contact hint), else to the verified
+// handle's inbox hint, else wherever the transports can find the key.
+//
+// Other states fail: pending_in and accepted with ErrNotPending, blocked
+// with ErrBlocked.
+func (n *Node) ResendRequest(ctx context.Context, sel, greeting string) (AddedBuddy, error) {
+	if err := body.Validate(&pb.BuddyRequest{Greeting: greeting}); err != nil {
+		return AddedBuddy{}, fmt.Errorf("%w: greeting: %v", ErrInvalid, err)
+	}
+	b, err := n.FindBuddy(ctx, sel)
+	if err != nil {
+		return AddedBuddy{}, err
+	}
+	if err := resendable(b); err != nil {
+		return AddedBuddy{Buddy: b}, err
+	}
+	var contact string
+	if r, err := n.store.LatestRequest(ctx, b.ID); err == nil {
+		contact = r.ContactHint
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return AddedBuddy{}, err
+	}
+	check := n.handleCheckOrNil(ctx, b)
+	if contact == "" && check != nil && check.InboxHint != "" {
+		if a, err := ma.NewMultiaddr(check.InboxHint); err == nil {
+			contact = a.String()
+		}
+	}
+	req, err := n.sealRequest(b.Key, greeting, contact)
+	if err != nil {
+		return AddedBuddy{}, err
+	}
+
+	n.writeMu.Lock()
+	// The buddy may have changed while we sealed.
+	if b, err = n.store.Buddy(ctx, b.ID); errors.Is(err, store.ErrNotFound) {
+		n.writeMu.Unlock()
+		return AddedBuddy{}, fmt.Errorf("%w: %q", ErrUnknownBuddy, sel)
+	} else if err != nil {
+		n.writeMu.Unlock()
+		return AddedBuddy{}, err
+	}
+	if err := resendable(b); err != nil {
+		n.writeMu.Unlock()
+		return AddedBuddy{Buddy: b}, err
+	}
+	if err := n.store.ReplaceRequest(ctx, b.ID, req); err != nil {
+		n.writeMu.Unlock()
+		return AddedBuddy{}, err
+	}
+	n.log.Info("buddy request sealed again", "buddy", b.Key.KeyID(), "contact_hint", contact != "",
+		"layout", req.Layout, "fragments", len(req.Frames))
+	n.events.publish(Event{Kind: EventBuddyChanged, Buddy: &b, HandleCheck: check, Details: n.detailsOrNil(ctx, b)})
+	n.writeMu.Unlock()
+
+	sendErr := n.sendRequest(ctx, b.Key, req)
+	shown := *req
+	shown.Frames = nil
+	if cur, err := n.store.LatestRequest(ctx, b.ID); err == nil {
+		shown = *cur
+	}
+	return AddedBuddy{Buddy: b, Check: check, Request: &shown, RequestErr: sendErr}, nil
+}
+
+// resendable says why b's request can't be sent again, or nil.
+func resendable(b store.Buddy) error {
+	switch b.State {
+	case store.PendingOut:
+		return nil
+	case store.Blocked:
+		return fmt.Errorf("%w: %s", ErrBlocked, b.Key.KeyID())
+	}
+	return fmt.Errorf("%w: %s is %s; only a pending_out buddy's request can be sent again", ErrNotPending, b.Key.KeyID(), b.State)
 }
 
 // SetBuddyLabels changes a buddy's petname and/or group; nil leaves one as
@@ -770,16 +912,61 @@ func (n *Node) Details(ctx context.Context, b store.Buddy) (*BuddyDetails, error
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	rs, err := n.store.Requests(ctx, b.ID)
+	if r, err := n.store.LatestRequest(ctx, b.ID); err == nil {
+		d.OutRequest = r
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	return d, nil
+}
+
+// BuddyEntry is a buddy with what the buddy list shows about it.
+type BuddyEntry struct {
+	Buddy   store.Buddy
+	Check   *store.HandleCheck // nil if the buddy has no handle or it was never checked
+	Details *BuddyDetails
+}
+
+// BuddyList is the whole buddy list, by group then name, with each buddy's
+// handle check state and details: what Buddies, HandleCheck and Details
+// give one buddy at a time, read with a fixed number of queries (five)
+// however long the list is.
+func (n *Node) BuddyList(ctx context.Context) ([]BuddyEntry, error) {
+	bs, err := n.store.Buddies(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(rs) > 0 {
-		r := rs[len(rs)-1]
-		r.Frames = nil
-		d.OutRequest = r
+	checks, err := n.store.HandleChecks(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return d, nil
+	in, err := n.store.RequestsIn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	peers, err := n.store.Peers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	outs, err := n.store.LatestRequests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]BuddyEntry, len(bs))
+	for i, b := range bs {
+		e := BuddyEntry{Buddy: b, Details: &BuddyDetails{OutRequest: outs[b.ID]}}
+		if c, ok := checks[b.ID]; ok && b.Handle != "" {
+			e.Check = &c
+		}
+		if r, ok := in[b.ID]; ok {
+			e.Details.Request = &r
+		}
+		if p, ok := peers[b.ID]; ok {
+			e.Details.OfferedName, e.Details.HasPresenceKey = p.DisplayName, p.PresenceKey != nil
+		}
+		list[i] = e
+	}
+	return list, nil
 }
 
 // detailsOrNil is Details for event payloads: failures are logged.

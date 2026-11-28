@@ -169,4 +169,26 @@ func TestRequestRPCs(t *testing.T) {
 	if err != nil || st.GetBuddies().GetAccepted() != 1 || st.GetBuddies().GetBlocked() != 1 {
 		t.Fatalf("status %v %v", st, err)
 	}
+	_, err = c.ResendRequest(ctx, &pb.ResendRequestRequest{Buddy: "Bob"})
+	wantCode(t, err, codes.FailedPrecondition)
+
+	// UnblockBuddy returns Bob to PENDING_OUT, and ResendRequest asks again.
+	ub, err := c.UnblockBuddy(ctx, &pb.UnblockBuddyRequest{Buddy: "Bob"})
+	if err != nil || ub.GetState() != pb.BuddyState_BUDDY_STATE_PENDING_OUT ||
+		ub.GetOutgoingRequest().GetState() != pb.RequestState_REQUEST_STATE_FAILED {
+		t.Fatalf("unblock %v %v", ub, err)
+	}
+	_, err = c.UnblockBuddy(ctx, &pb.UnblockBuddyRequest{Buddy: "Bob"})
+	wantCode(t, err, codes.FailedPrecondition)
+	rr, err := c.ResendRequest(ctx, &pb.ResendRequestRequest{Buddy: "Bob", Greeting: "trying again"})
+	if err != nil || rr.GetState() != pb.BuddyState_BUDDY_STATE_PENDING_OUT ||
+		rr.GetOutgoingRequest().GetState() != pb.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("resend %v %v", rr, err)
+	}
+	_, err = c.ResendRequest(ctx, &pb.ResendRequestRequest{Buddy: "Caz"})
+	wantCode(t, err, codes.FailedPrecondition)
+	_, err = c.ResendRequest(ctx, &pb.ResendRequestRequest{Buddy: "Bob", Greeting: "\x1b[2J"})
+	wantCode(t, err, codes.InvalidArgument)
+	_, err = c.ResendRequest(ctx, &pb.ResendRequestRequest{Buddy: "Nobody"})
+	wantCode(t, err, codes.NotFound)
 }

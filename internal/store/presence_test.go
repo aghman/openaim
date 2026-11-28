@@ -97,8 +97,15 @@ func TestRotatePresenceKey(t *testing.T) {
 	if st, err := s.BlockBuddy(ctx, acc, true); err != nil || st != Accepted {
 		t.Fatalf("block: %s %v", st, err)
 	}
-	if b, _ := s.Buddy(ctx, acc); b.State != Blocked {
-		t.Fatalf("state %s", b.State)
+	if b, _ := s.Buddy(ctx, acc); b.State != Blocked || b.BlockedFrom != Accepted {
+		t.Fatalf("state %s from %q", b.State, b.BlockedFrom)
+	}
+	// Blocking again keeps the state it was first blocked from.
+	if st, err := s.BlockBuddy(ctx, acc, false); err != nil || st != Blocked {
+		t.Fatalf("block again: %s %v", st, err)
+	}
+	if b, _ := s.Buddy(ctx, acc); b.BlockedFrom != Accepted {
+		t.Fatalf("from %q after blocking twice", b.BlockedFrom)
 	}
 	if due, _ := s.PresenceRotationDue(ctx); !due {
 		t.Fatal("block didn't mark the rotation due")
@@ -108,5 +115,40 @@ func TestRotatePresenceKey(t *testing.T) {
 	}
 	if due, _ := s.PresenceRotationDue(ctx); due {
 		t.Fatal("not cleared")
+	}
+	// Leaving the blocked state forgets where it came from.
+	if err := s.SetBuddyState(ctx, acc, PendingIn); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.Buddy(ctx, acc); b.State != PendingIn || b.BlockedFrom != "" {
+		t.Fatalf("after unblocking %s from %q", b.State, b.BlockedFrom)
+	}
+	// SetBuddyState can block too, recording the state.
+	if err := s.SetBuddyState(ctx, acc, Blocked); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.Buddy(ctx, acc); b.State != Blocked || b.BlockedFrom != PendingIn {
+		t.Fatalf("set blocked: %s from %q", b.State, b.BlockedFrom)
+	}
+}
+
+func TestStatementsCounted(t *testing.T) {
+	s := open(t, ":memory:")
+	for i := range 10 {
+		addBuddy(t, s, byte(i+1))
+	}
+	before := s.Statements()
+	for _, f := range []func() error{
+		func() error { _, err := s.Buddies(ctx); return err },
+		func() error { _, err := s.Peers(ctx); return err },
+		func() error { _, err := s.LatestRequests(ctx); return err },
+		func() error { _, err := s.RequestsIn(ctx); return err },
+	} {
+		if err := f(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := s.Statements() - before; n != 4 {
+		t.Fatalf("%d statements for four bulk reads", n)
 	}
 }

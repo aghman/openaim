@@ -63,9 +63,26 @@ service Daemon {
 
   // Blocks a buddy in any state (design §7.5): their frames and requests
   // are dropped unprocessed and nothing more is sent to them. Blocking an
-  // ACCEPTED buddy rotates our presence key, as RemoveBuddy does. Remove the
-  // buddy to unblock.
+  // ACCEPTED buddy rotates our presence key, as RemoveBuddy does. The state
+  // the buddy was in is kept for UnblockBuddy.
   rpc BlockBuddy(BlockBuddyRequest) returns (Buddy);
+
+  // Returns a BLOCKED buddy to the state it was blocked from. An ACCEPTED
+  // one is recognized and tracked again and sent a BUDDY_ACCEPT with our
+  // current presence key; a PENDING_OUT one can be asked again with
+  // ResendRequest (blocking abandoned our requests); a PENDING_IN one's
+  // request waits for an answer again. Messages that blocking failed stay
+  // failed. A buddy blocked by a daemon too old to record the state returns
+  // to PENDING_IN. FAILED_PRECONDITION if the buddy isn't blocked.
+  rpc UnblockBuddy(UnblockBuddyRequest) returns (Buddy);
+
+  // Asks a PENDING_OUT buddy again, for a request that went unanswered or
+  // expired: a fresh BUDDY_REQUEST is sealed (a new first contact, unlinkable
+  // to the old one; old frames are never re-sealed), stored in place of the
+  // unanswered requests, which are abandoned, and handed to the transports.
+  // It goes to the latest request's contact hint. FAILED_PRECONDITION for a
+  // buddy in any other state.
+  rpc ResendRequest(ResendRequestRequest) returns (Buddy);
 
   // Sets a buddy's petname and/or group (local labels).
   rpc SetBuddyLabels(SetBuddyLabelsRequest) returns (Buddy);
@@ -355,6 +372,17 @@ message DeclineBuddyResponse {}
 
 message BlockBuddyRequest {
   string buddy = 1; // BuddySelector
+}
+
+message UnblockBuddyRequest {
+  string buddy = 1; // BuddySelector
+}
+
+message ResendRequestRequest {
+  string buddy = 1; // BuddySelector
+  // Goes in the new request (≤ 256 bytes, spec/wire.md §6.1). The old
+  // request's greeting isn't kept, so give it again if wanted.
+  string greeting = 2;
 }
 
 message SetBuddyLabelsRequest {

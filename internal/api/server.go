@@ -44,7 +44,8 @@ func (s *server) rpcError(method string, err error) error {
 	case errors.Is(err, daemon.ErrDuplicate):
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, daemon.ErrBlocked), errors.Is(err, daemon.ErrNoHandle), errors.Is(err, daemon.ErrHandleUnverified),
-		errors.Is(err, daemon.ErrBackupMismatch), errors.Is(err, daemon.ErrNotPending), errors.Is(err, daemon.ErrOffline):
+		errors.Is(err, daemon.ErrBackupMismatch), errors.Is(err, daemon.ErrNotPending), errors.Is(err, daemon.ErrOffline),
+		errors.Is(err, daemon.ErrNotBlocked):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, daemon.ErrHandleUnreachable):
 		return status.Error(codes.Unavailable, err.Error())
@@ -86,27 +87,35 @@ func (s *server) GetStatus(ctx context.Context, _ *pb.GetStatusRequest) (*pb.Sta
 }
 
 func (s *server) ListBuddies(ctx context.Context, _ *pb.ListBuddiesRequest) (*pb.ListBuddiesResponse, error) {
-	bs, err := s.n.Buddies(ctx)
+	list, err := s.n.BuddyList(ctx)
 	if err != nil {
 		return nil, s.rpcError("ListBuddies", err)
 	}
-	checks, err := s.n.HandleChecks(ctx)
-	if err != nil {
-		return nil, s.rpcError("ListBuddies", err)
-	}
-	out := &pb.ListBuddiesResponse{Buddies: make([]*pb.Buddy, len(bs))}
-	for i, b := range bs {
-		var hc *store.HandleCheck
-		if c, ok := checks[b.ID]; ok {
-			hc = &c
-		}
-		det, err := s.n.Details(ctx, b)
-		if err != nil {
-			return nil, s.rpcError("ListBuddies", err)
-		}
-		out.Buddies[i] = s.buddyPB(b, hc, det)
+	out := &pb.ListBuddiesResponse{Buddies: make([]*pb.Buddy, len(list))}
+	for i, e := range list {
+		out.Buddies[i] = s.buddyPB(e.Buddy, e.Check, e.Details)
 	}
 	return out, nil
+}
+
+func (s *server) UnblockBuddy(ctx context.Context, req *pb.UnblockBuddyRequest) (*pb.Buddy, error) {
+	b, err := s.n.UnblockBuddy(ctx, req.GetBuddy())
+	if err != nil {
+		return nil, s.rpcError("UnblockBuddy", err)
+	}
+	out, err := s.buddyWithCheck(ctx, b)
+	return out, s.rpcError("UnblockBuddy", err)
+}
+
+func (s *server) ResendRequest(ctx context.Context, req *pb.ResendRequestRequest) (*pb.Buddy, error) {
+	a, err := s.n.ResendRequest(ctx, req.GetBuddy(), req.GetGreeting())
+	if err != nil {
+		return nil, s.rpcError("ResendRequest", err)
+	}
+	// A transport failure leaves the request queued; the outgoing request's
+	// state and last_error say so.
+	out, err := s.buddyWithCheck(ctx, a.Buddy)
+	return out, s.rpcError("ResendRequest", err)
 }
 
 func (s *server) AddBuddy(ctx context.Context, req *pb.AddBuddyRequest) (*pb.Buddy, error) {

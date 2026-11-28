@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 )
@@ -29,8 +30,46 @@ var ErrNotFound = errors.New("store: not found")
 
 // Store is an open database.
 type Store struct {
-	db *sql.DB
+	db countingDB
 }
+
+// countingDB counts the statements run on the database outside a
+// transaction, and the transactions begun (each counts once, however many
+// statements it runs). See Statements.
+type countingDB struct {
+	*sql.DB
+	n *atomic.Int64
+}
+
+func (d countingDB) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	d.n.Add(1)
+	return d.DB.QueryContext(ctx, q, args...)
+}
+
+func (d countingDB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	d.n.Add(1)
+	return d.DB.QueryRowContext(ctx, q, args...)
+}
+
+func (d countingDB) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
+	d.n.Add(1)
+	return d.DB.ExecContext(ctx, q, args...)
+}
+
+func (d countingDB) Exec(q string, args ...any) (sql.Result, error) {
+	d.n.Add(1)
+	return d.DB.Exec(q, args...)
+}
+
+func (d countingDB) BeginTx(ctx context.Context, o *sql.TxOptions) (*sql.Tx, error) {
+	d.n.Add(1)
+	return d.DB.BeginTx(ctx, o)
+}
+
+// Statements is how many statements and transactions the store has run on
+// the database so far, for tests that bound the queries an operation makes
+// (a transaction counts once).
+func (s *Store) Statements() int64 { return s.db.n.Load() }
 
 // Open opens (creating if needed) the database at path and brings its schema
 // up to date. Use ":memory:" for a throwaway database in tests.
@@ -50,7 +89,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// transactions free of SQLITE_BUSY. A ":memory:" database also needs it,
 	// since each connection would get its own.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: countingDB{DB: db, n: new(atomic.Int64)}}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		return nil, err
