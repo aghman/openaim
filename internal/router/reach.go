@@ -98,11 +98,15 @@ type ReachTable struct {
 
 	mu      sync.Mutex
 	buddies map[int64]*reachEntry
+	learned uint64 // counts accepted Updates
 }
 
 type reachEntry struct {
 	recs   map[Source]IPHint
 	maxSeq map[Source]uint64 // highest seq seen per source, kept after expiry
+	// learned is when (by ReachTable.learned) each advertised record was
+	// accepted, to break ties between records issued in the same second.
+	learned map[Source]uint64
 }
 
 // NewReachTable returns an empty table.
@@ -113,7 +117,7 @@ var _ Reachability = (*ReachTable)(nil)
 func (t *ReachTable) entry(id int64) *reachEntry {
 	e := t.buddies[id]
 	if e == nil {
-		e = &reachEntry{recs: map[Source]IPHint{}, maxSeq: map[Source]uint64{}}
+		e = &reachEntry{recs: map[Source]IPHint{}, maxSeq: map[Source]uint64{}, learned: map[Source]uint64{}}
 		t.buddies[id] = e
 	}
 	return e
@@ -149,6 +153,8 @@ func (t *ReachTable) Update(buddyID int64, src Source, h IPHint, now time.Time) 
 	e.maxSeq[src] = h.Seq
 	h.Addrs = slices.Clone(h.Addrs)
 	e.recs[src] = h
+	t.learned++
+	e.learned[src] = t.learned
 	t.mu.Unlock()
 	t.changed(buddyID)
 	return nil
@@ -216,7 +222,8 @@ func (t *ReachTable) Forget(buddyID int64) {
 }
 
 // IPRoute returns the buddy's route at now: the live session if there is
-// one, else the unexpired advertised record issued last.
+// one, else the unexpired advertised record issued last (of two issued in
+// the same second, the one accepted last).
 func (t *ReachTable) IPRoute(buddyID int64, now time.Time) (Route, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -233,11 +240,22 @@ func (e *reachEntry) route(now time.Time) (Route, bool) {
 			delete(e.recs, src) // maxSeq stays, so it can't be replayed
 		}
 	}
+	// The advertised record issued last wins. Issue times are whole
+	// seconds, so a REACH and a rendezvous record issued in the same second
+	// tie; then the one accepted last wins: it is the newer news. Only
+	// authenticated records that passed their source's seq and expiry rules
+	// are accepted, so a replay can't win the tie.
 	var best IPHint
+	var bestLearned uint64
 	found := false
 	for _, src := range []Source{FromReach, FromRendezvous} {
-		if r, ok := e.recs[src]; ok && (!found || r.IssuedAt.After(best.IssuedAt)) {
-			best, found = r, true
+		r, ok := e.recs[src]
+		if !ok {
+			continue
+		}
+		l := e.learned[src]
+		if !found || r.IssuedAt.After(best.IssuedAt) || r.IssuedAt.Equal(best.IssuedAt) && l > bestLearned {
+			best, bestLearned, found = r, l, true
 		}
 	}
 	if s, ok := e.recs[FromSession]; ok {

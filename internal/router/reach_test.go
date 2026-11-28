@@ -183,3 +183,69 @@ func TestHintFromReach(t *testing.T) {
 		t.Fatal("hint from a REACH without IP hints")
 	}
 }
+
+// TestReachTableSameSecondTie: REACH and rendezvous records carry whole-second
+// issue times, so two issued in the same second tie. The one accepted last
+// is the newer news and wins, whichever its source (openaim-nxb.49); a
+// replay of the older one is rejected by the seq rule, so it can't win the
+// tie back.
+func TestReachTableSameSecondTie(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	issued := now.Add(-time.Second)
+	hint := func(p string, seq uint64) IPHint {
+		return IPHint{Peer: peer.ID(p), Seq: seq, IssuedAt: issued, ExpiresAt: issued.Add(30 * time.Minute)}
+	}
+	update := func(tb *ReachTable, src Source, h IPHint) error { return tb.Update(1, src, h, now) }
+	route := func(tb *ReachTable) peer.ID {
+		t.Helper()
+		r, ok := tb.IPRoute(1, now)
+		if !ok {
+			t.Fatal("no route")
+		}
+		return r.Peer
+	}
+
+	tb := NewReachTable()
+	if err := update(tb, FromReach, hint("reach-old", 3)); err != nil {
+		t.Fatal(err)
+	}
+	if err := update(tb, FromRendezvous, hint("rdv-new", 1_700_000_000_000)); err != nil {
+		t.Fatal(err)
+	}
+	if p := route(tb); p != "rdv-new" {
+		t.Fatalf("route %s, want the rendezvous record learned last", p)
+	}
+	if err := update(tb, FromReach, hint("reach-old", 3)); !errors.Is(err, ErrStaleHint) {
+		t.Fatalf("replayed REACH: %v", err)
+	}
+	if p := route(tb); p != "rdv-new" {
+		t.Fatalf("route %s after a replay", p)
+	}
+	// A genuinely newer REACH in the same second takes over again.
+	if err := update(tb, FromReach, hint("reach-new", 4)); err != nil {
+		t.Fatal(err)
+	}
+	if p := route(tb); p != "reach-new" {
+		t.Fatalf("route %s, want the REACH learned last", p)
+	}
+
+	// The other way round.
+	tb = NewReachTable()
+	if err := update(tb, FromRendezvous, hint("rdv-old", 1_700_000_000_000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := update(tb, FromReach, hint("reach-new", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if p := route(tb); p != "reach-new" {
+		t.Fatalf("route %s, want the REACH learned last", p)
+	}
+	// A record issued earlier still loses, however late it is learned.
+	if err := tb.Update(1, FromRendezvous, IPHint{Peer: "rdv-earlier", Seq: 1_700_000_000_001,
+		IssuedAt: issued.Add(-time.Second), ExpiresAt: issued.Add(time.Hour)}, now); err != nil {
+		t.Fatal(err)
+	}
+	if p := route(tb); p != "reach-new" {
+		t.Fatalf("route %s, want the record issued last", p)
+	}
+}
