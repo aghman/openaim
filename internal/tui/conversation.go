@@ -182,7 +182,7 @@ func (m *Model) convTitle(b *pb.Buddy) string {
 	if displayName(b) != b.GetKeyId() {
 		parts = append(parts, t.render(t.dim, termtext.Clean(b.GetKeyId())))
 	}
-	parts = append(parts, presenceWord(b.GetPresence()))
+	parts = append(parts, m.presenceWord(b.GetPresence()))
 	if n := buddyNotes(b); n != "" && b.GetState() != pb.BuddyState_BUDDY_STATE_ACCEPTED {
 		parts = append(parts, strings.Trim(n, "()"))
 	}
@@ -192,13 +192,13 @@ func (m *Model) convTitle(b *pb.Buddy) string {
 	return strings.Join(parts, " · ")
 }
 
-func presenceWord(p *pb.Presence) string {
+func (m *Model) presenceWord(p *pb.Presence) string {
 	switch p.GetState() {
 	case pb.PresenceState_PRESENCE_STATE_ONLINE:
 		return "online"
 	case pb.PresenceState_PRESENCE_STATE_AWAY:
 		if p.GetAwayMessage() != "" {
-			return "away: " + termtext.Clean(p.GetAwayMessage())
+			return "away: " + m.awayText(p.GetAwayMessage())
 		}
 		return "away"
 	}

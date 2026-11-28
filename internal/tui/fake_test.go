@@ -35,6 +35,7 @@ type fake struct {
 	added    []*pb.AddBuddyRequest
 	verified []string
 	removed  []string
+	activity []time.Time
 	sendErr  error
 }
 
@@ -160,6 +161,19 @@ func (f *fake) SetPresence(_ context.Context, st pb.PresenceState, away string) 
 	defer f.mu.Unlock()
 	f.presence = append(f.presence, &pb.SetPresenceRequest{State: st, AwayMessage: away})
 	return &pb.Presence{State: st, AwayMessage: away}, nil
+}
+
+func (f *fake) Activity(_ context.Context, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.activity = append(f.activity, at)
+	return nil
+}
+
+func (f *fake) activityCalls() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Time(nil), f.activity...)
 }
 
 func (f *fake) Subscribe(ctx context.Context) (EventStream, error) {

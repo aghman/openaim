@@ -54,6 +54,9 @@ type Options struct {
 	// HistoryLimit is how many messages to load per conversation
 	// (default 200).
 	HistoryLimit uint32
+	// ActivityEvery is the most often key presses are reported to the
+	// daemon for idle detection (default 30 s; see activity.go).
+	ActivityEvery time.Duration
 }
 
 type connState int
@@ -105,6 +108,12 @@ type Model struct {
 	notice    string // one line for the status bar, raw (cleaned when drawn)
 	noticeErr bool
 	lastAway  string
+
+	// Activity reports (activity.go).
+	lastActive time.Time // the latest key press or paste
+	actSent    time.Time // when the last report was sent
+	actPending bool      // keys since then, not yet reported
+	actTimer   bool      // a trailing report is scheduled
 }
 
 // conv is one conversation's messages, as far as they are loaded.
@@ -130,6 +139,9 @@ func New(opt Options) *Model {
 	if opt.HistoryLimit == 0 {
 		opt.HistoryLimit = 200
 	}
+	if opt.ActivityEvery <= 0 {
+		opt.ActivityEvery = defaultActivityEvery
+	}
 	return &Model{
 		opt:       opt,
 		th:        newTheme(opt.Color),
@@ -138,6 +150,8 @@ func New(opt Options) *Model {
 		unread:    map[string]int{},
 		convs:     map[string]*conv{},
 		input:     lineEdit{limit: 4 * maxIMBytes},
+		// Starting the TUI is activity.
+		lastActive: opt.Now(),
 	}
 }
 
@@ -311,10 +325,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
 	case tea.KeyPressMsg:
-		return m, m.key(msg)
+		act := m.noteActivity()
+		if act == nil {
+			return m, m.key(msg)
+		}
+		return m, tea.Batch(act, m.key(msg))
 	case tea.PasteMsg:
 		m.paste(msg.Content)
+		return m, m.noteActivity()
+	case activityMsg:
 		return m, nil
+	case activityTickMsg:
+		return m, m.activityTick(msg)
 
 	case connectedMsg:
 		if msg.gen != m.gen {
@@ -330,7 +352,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for _, b := range msg.buddies {
 			m.buddies[b.GetIdentityKey()] = b
 		}
-		cmds := []tea.Cmd{recvCmd(m.gen, msg.stream)}
+		cmds := []tea.Cmd{recvCmd(m.gen, msg.stream), m.resetActivity()}
 		// Reload conversations: messages may have come and gone while we
 		// were away.
 		for k, c := range m.convs {

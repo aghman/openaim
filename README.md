@@ -84,3 +84,7 @@ buddy, `v` verify, `x` remove, F1 or `?` help, Ctrl+C quit. If the daemon stops,
 reconnects by itself. Without `--embedded` it asks before starting a daemon; the passphrase then comes from
 `--passphrase-file`, `$OPENAIM_PASSPHRASE` or a prompt, before the screen opens. `NO_COLOR` turns colors off
 (bold, italic and reverse stay).
+
+The TUI tells the daemon when you type (at most every 30 s), so after 10 minutes without a key buddies
+see you as idle. In a buddy's away message, `%n` becomes your name (your key ID for now), `%d` today's
+date, `%t` the time and `%%` a `%`; nothing else is expanded.

@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/aghman/openaim/internal/api"
 	pb "github.com/aghman/openaim/internal/apipb"
@@ -28,6 +29,9 @@ type Client interface {
 	SendIM(ctx context.Context, buddy, text string) (*pb.SendIMResponse, error)
 	History(ctx context.Context, buddy string, limit uint32) ([]*pb.Message, error)
 	SetPresence(ctx context.Context, state pb.PresenceState, away string) (*pb.Presence, error)
+	// Activity reports that the user was last active at the given time,
+	// for the daemon's idle detection.
+	Activity(ctx context.Context, at time.Time) error
 	// Subscribe opens the event stream. Its first event is always ready.
 	// Canceling ctx ends the stream.
 	Subscribe(ctx context.Context) (EventStream, error)
@@ -121,6 +125,11 @@ func (g *grpcClient) History(ctx context.Context, buddy string, limit uint32) ([
 
 func (g *grpcClient) SetPresence(ctx context.Context, state pb.PresenceState, away string) (*pb.Presence, error) {
 	return g.c.SetPresence(ctx, &pb.SetPresenceRequest{State: state, AwayMessage: away})
+}
+
+func (g *grpcClient) Activity(ctx context.Context, at time.Time) error {
+	_, err := g.c.Activity(ctx, &pb.ActivityRequest{At: timestamppb.New(at)})
+	return err
 }
 
 func (g *grpcClient) Subscribe(ctx context.Context) (EventStream, error) {
