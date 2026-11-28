@@ -898,6 +898,15 @@ func TestRequestCommands(t *testing.T) {
 		t.Fatalf("block json %v", m)
 	}
 	x.code(exitNotFound, "block", "Nobody")
+	if r := x.ok("unblock", "Carol"); !strings.Contains(r.stdout, "Unblocked") || !strings.Contains(r.stdout, "accepted") {
+		t.Fatalf("unblock: %q", r.stdout)
+	}
+	x.code(exitError, "unblock", "Carol") // not blocked any more
+	if r := x.ok("resend-request", "Bob", "--greeting", "ping"); !strings.Contains(r.stdout, "Asked") {
+		t.Fatalf("resend-request: %q", r.stdout)
+	}
+	x.code(exitError, "resend-request", "Carol") // accepted, not pending
+	x.code(exitUsage, "resend-request")
 }
 
 func TestFormatNetworkEvents(t *testing.T) {

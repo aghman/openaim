@@ -31,6 +31,12 @@ var (
 	rpcSetLabels = func(c pb.DaemonClient, ctx context.Context, r *pb.SetBuddyLabelsRequest) (*pb.Buddy, error) {
 		return c.SetBuddyLabels(ctx, r)
 	}
+	rpcUnblockBuddy = func(c pb.DaemonClient, ctx context.Context, r *pb.UnblockBuddyRequest) (*pb.Buddy, error) {
+		return c.UnblockBuddy(ctx, r)
+	}
+	rpcResendRequest = func(c pb.DaemonClient, ctx context.Context, r *pb.ResendRequestRequest) (*pb.Buddy, error) {
+		return c.ResendRequest(ctx, r)
+	}
 )
 
 var cmdInvite = &command{
@@ -140,10 +146,44 @@ again; block stops that.
 
 var cmdBlock = buddyCommand("block", "block a buddy: drop their frames and requests",
 	`Blocks a buddy in any state: their messages and requests are dropped
-unread and nothing more is sent to them. Remove the buddy to unblock.
+unread and nothing more is sent to them. Blocking an accepted buddy also
+rotates your presence key for everyone else. unblock undoes it.
 `, "Blocked", func(ctx context.Context, cl *cli, buddy string) (*pb.Buddy, error) {
 		return unary(ctx, cl, rpcBlockBuddy, &pb.BlockBuddyRequest{Buddy: buddy})
 	})
+
+var cmdUnblock = buddyCommand("unblock", "unblock a buddy, restoring their earlier state",
+	`Returns a blocked buddy to the state they were blocked from: an accepted
+buddy is a buddy again and gets your current presence key; a request you
+sent is tracked again (resend-request asks again); a request they sent waits
+for you again. Messages that failed when you blocked them stay failed.
+`, "Unblocked", func(ctx context.Context, cl *cli, buddy string) (*pb.Buddy, error) {
+		return unary(ctx, cl, rpcUnblockBuddy, &pb.UnblockBuddyRequest{Buddy: buddy})
+	})
+
+var cmdResendRequest = &command{
+	name: "resend-request", synopsis: "<buddy> [--greeting TEXT]", summary: "ask a pending buddy again with a fresh request",
+	help: `Sends a new buddy request to someone you asked earlier who hasn't
+answered. It's sealed afresh, and the old request is abandoned.
+`,
+	setup: func(fs *flag.FlagSet) runFunc {
+		greeting := fs.String("greeting", "", "short greeting to include")
+		return func(ctx context.Context, cl *cli, args []string) error {
+			if err := nargs(args, 1, 1); err != nil {
+				return err
+			}
+			b, err := unary(ctx, cl, rpcResendRequest, &pb.ResendRequestRequest{Buddy: args[0], Greeting: *greeting})
+			if err != nil {
+				return err
+			}
+			if cl.g.json {
+				return cl.emit(b)
+			}
+			fmt.Fprintf(cl.e.stdout, "Asked %s (%s) again.\n", buddyName(b), clean(b.GetKeyId()))
+			return nil
+		}
+	},
+}
 
 var cmdRename = &command{
 	name: "rename", synopsis: "<buddy> [<petname>] [--group GROUP]", summary: "set a buddy's petname and/or group",
