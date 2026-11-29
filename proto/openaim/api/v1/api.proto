@@ -177,6 +177,18 @@ service Daemon {
   // operator runs openaimd with --metrics-listen. Labels are fixed enums
   // only: no keys, peer IDs, handles or message content.
   rpc GetMetrics(GetMetricsRequest) returns (Metrics);
+
+  // Looks a buddy's rendezvous record up in the DHT now
+  // (spec/dht-records.md, `openaim lookup`) and says what it found: the
+  // peer ID and addresses it names, when it was issued and expires, and
+  // under which day; or why nothing was found, day by day. A record found
+  // also feeds the router, and the daemon announces itself to the peer it
+  // names unless a session with the buddy is up, as its scheduled lookups
+  // do. Not finding a record is a normal answer (found = false), not an
+  // error. Fails with FAILED_PRECONDITION OFFLINE without a network,
+  // BUDDY_BLOCKED for a blocked buddy. It can take up to the daemon's
+  // lookup timeout (30 s by default).
+  rpc LookupBuddy(LookupBuddyRequest) returns (LookupBuddyResponse);
 }
 
 // BuddySelector (a string field named `buddy`) names one buddy. The daemon
@@ -238,6 +250,27 @@ message NetworkStatus {
   // What invite links get as their contact hint now, or empty.
   string contact_hint = 10;
   uint32 buddies_online = 11; // buddies shown online or away
+  // Every /openaim/msg/1 session the daemon has, up ones first.
+  repeated SessionInfo sessions = 12;
+}
+
+// One /openaim/msg/1 session (design §6.1), for `openaim status --verbose`.
+message SessionInfo {
+  string peer_id = 1;
+  bool up = 2; // a stream is open
+  // How sends go: "direct/tcp", "direct/quic-v1", "relay" or
+  // "relay (limited)". Empty while down.
+  string path = 3;
+  bool relayed = 4;
+  google.protobuf.Timestamp since = 5; // when it came up; unset while down
+  // The daemon keeps it open for a buddy (it reconnects while down).
+  bool kept = 6;
+  // The buddy the peer belongs to, decided from authenticated content
+  // only (design §7.1); empty when the peer isn't attributed to anyone.
+  string buddy_key = 7;
+  string buddy_name = 8; // their display name
+  uint32 inbound_streams = 9;
+  uint32 outbound_streams = 10;
 }
 
 message RelayStatus {
@@ -679,6 +712,35 @@ message ExportBackupResponse {
 message ShutdownRequest {}
 
 message ShutdownResponse {}
+
+message LookupBuddyRequest {
+  string buddy = 1; // BuddySelector
+}
+
+message LookupBuddyResponse {
+  Buddy buddy = 1;
+  // A valid, unexpired record was found; the fields below describe it.
+  bool found = 2;
+  string peer_id = 3;
+  repeated string addrs = 4; // multiaddrs, relay circuits first
+  google.protobuf.Timestamp issued_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  uint32 day = 7; // the record's UTC day, in days since the OpenAIM epoch
+  uint64 seq = 8;
+  // The UTC days tried: today, yesterday, and tomorrow near midnight.
+  repeated uint32 days_tried = 9;
+  // Why nothing usable was found (found false), or why a record found
+  // could not be used (found true). Empty on success.
+  string error = 10;
+  // Why each day tried had no usable record, when none had.
+  repeated LookupDayError day_errors = 11;
+  google.protobuf.Duration took = 12;
+}
+
+message LookupDayError {
+  uint32 day = 1;
+  string error = 2;
+}
 
 message GetMetricsRequest {}
 

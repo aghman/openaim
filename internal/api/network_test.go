@@ -197,9 +197,33 @@ func TestNetworkOverAPI(t *testing.T) {
 	if bb := ls.GetBuddies()[0]; bb.GetRoute() != pb.Route_ROUTE_IP_RELAY || bb.GetImCapacityBytes() == 0 || bb.GetImCapacityBytes() > 657 {
 		t.Fatalf("route %v, capacity %d", bb.GetRoute(), bb.GetImCapacityBytes())
 	}
-	if st, _ := a.c.GetStatus(ctx, &pb.GetStatusRequest{}); st.GetNetwork().GetBuddiesOnline() != 1 || st.GetNetwork().GetSessionsUp() == 0 {
+	st, _ := a.c.GetStatus(ctx, &pb.GetStatusRequest{})
+	if st.GetNetwork().GetBuddiesOnline() != 1 || st.GetNetwork().GetSessionsUp() == 0 {
 		t.Fatalf("status %v", st.GetNetwork())
 	}
+	// The session with bob is listed, through the relay.
+	bobSession := func(st *pb.Status) *pb.SessionInfo {
+		for _, s := range st.GetNetwork().GetSessions() {
+			if s.GetBuddyKey() == bKey && s.GetUp() {
+				return s
+			}
+		}
+		return nil
+	}
+	if s := bobSession(st); s == nil || s.GetBuddyName() != "bob" || !s.GetRelayed() || !strings.HasPrefix(s.GetPath(), "relay") ||
+		s.GetSince() == nil || s.GetPeerId() == "" {
+		t.Fatalf("sessions %v", st.GetNetwork().GetSessions())
+	}
+
+	// A lookup now finds bob's record, naming the peer of that session.
+	lk, err := a.c.LookupBuddy(ctx, &pb.LookupBuddyRequest{Buddy: "bob"})
+	if err != nil || !lk.GetFound() || lk.GetPeerId() != bobSession(st).GetPeerId() || lk.GetBuddy().GetIdentityKey() != bKey ||
+		len(lk.GetAddrs()) == 0 || lk.GetIssuedAt() == nil || !lk.GetExpiresAt().AsTime().After(lk.GetIssuedAt().AsTime()) ||
+		len(lk.GetDaysTried()) == 0 || lk.GetDay() == 0 || lk.GetSeq() == 0 || lk.GetError() != "" {
+		t.Fatalf("lookup %v %v", lk, err)
+	}
+	_, err = a.c.LookupBuddy(ctx, &pb.LookupBuddyRequest{Buddy: "nobody"})
+	wantCode(t, err, codes.NotFound)
 
 	// An IM goes queued → sent → acked; history shows it acked.
 	ia, ib = a.mark(), b.mark()
@@ -270,4 +294,6 @@ func TestOfflineAPI(t *testing.T) {
 	if _, err := c.Activity(ctx, &pb.ActivityRequest{}); err != nil {
 		t.Fatal(err)
 	}
+	_, err = c.LookupBuddy(ctx, &pb.LookupBuddyRequest{Buddy: "anyone"})
+	wantCode(t, err, codes.FailedPrecondition)
 }

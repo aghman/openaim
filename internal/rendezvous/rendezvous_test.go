@@ -302,8 +302,13 @@ func TestLookupChecks(t *testing.T) {
 	l.IssuedAt, l.ExpiresAt = testNow, testNow.Add(time.Hour)
 
 	d := newMemDHT()
-	if _, err := Lookup(ctx, d, ba.Recv, testNow); !errors.Is(err, ErrNotFound) {
+	_, err := Lookup(ctx, d, ba.Recv, testNow)
+	var le *LookupError
+	if !errors.Is(err, ErrNotFound) || !errors.As(err, &le) || !slices.Equal(le.Days, LookupDays(testNow)) || len(le.Errs) != len(le.Days) {
 		t.Fatalf("empty DHT: %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "rendezvous: no record found: day ") {
+		t.Errorf("message %q", err)
 	}
 	k := publishOne(t, d, ab.Send, day, 1000, l)
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -193,6 +194,8 @@ type netState struct {
 	routeDirty map[int64]struct{}
 	routeAll   bool
 	routeKick  chan struct{}
+	// upSince is when each session that is up came up (sessionEventLoop).
+	upSince map[lpeer.ID]time.Time
 }
 
 type lookupState struct {
@@ -214,7 +217,7 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		peerOf: map[lpeer.ID]identity.PublicKey{}, peers: map[identity.PublicKey][]lpeer.ID{},
 		kept: map[identity.PublicKey]lpeer.ID{}, lookups: map[int64]*lookupState{}, resv: map[lpeer.ID]ip.ReservationEvent{},
 		routes: map[int64]Route{}, routeDirty: map[int64]struct{}{}, routeKick: make(chan struct{}, 1),
-		met: newNetMetrics(n.met.reg),
+		upSince: map[lpeer.ID]time.Time{}, met: newNetMetrics(n.met.reg),
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	defer func() {
@@ -894,6 +897,8 @@ type NetworkStatus struct {
 	Public      bool
 	ContactHint string
 	Online      int // buddies shown online or away
+	// Sessions are the /openaim/msg/1 sessions, up ones first.
+	Sessions []SessionStatus
 }
 
 // RelayStatus is our reservation on one configured relay.
@@ -939,7 +944,8 @@ func (n *Node) Network() *NetworkStatus {
 	if kd, err := s.dht.Instance(); err == nil {
 		st.DHTPeers = kd.RoutingTable().Size()
 	}
-	for _, p := range s.sess.Peers() {
+	st.Sessions = s.sessions()
+	for _, p := range st.Sessions {
 		if p.Up {
 			st.SessionsUp++
 		}
@@ -950,6 +956,75 @@ func (n *Node) Network() *NetworkStatus {
 		}
 	}
 	return st
+}
+
+// SessionStatus is one /openaim/msg/1 session, for `status --verbose`.
+type SessionStatus struct {
+	Peer lpeer.ID
+	Up   bool
+	// Path is how sends go: "direct/tcp", "direct/quic-v1", "relay" or
+	// "relay (limited)"; empty while down.
+	Path    string
+	Relayed bool
+	Since   time.Time // when it came up; zero while down
+	Kept    bool      // we keep it open for a buddy (reconnecting while down)
+	// Buddy is who the peer belongs to (from authenticated content), if
+	// anyone: HasBuddy, their key and display name.
+	HasBuddy          bool
+	BuddyKey          identity.PublicKey
+	BuddyName         string
+	Inbound, Outbound int // open streams
+}
+
+// sessions lists the sessions: up ones first, then by buddy name and peer.
+func (s *netState) sessions() []SessionStatus {
+	ps := s.sess.Peers()
+	out := make([]SessionStatus, 0, len(ps))
+	s.mu.Lock()
+	for _, p := range ps {
+		ss := SessionStatus{Peer: p.Peer, Up: p.Up, Path: p.Path, Relayed: p.Relayed, Kept: p.Kept,
+			Inbound: p.Inbound, Outbound: p.Outbound}
+		if p.Up {
+			ss.Since = s.upSince[p.Peer]
+		}
+		ss.BuddyKey, ss.HasBuddy = s.peerOf[p.Peer]
+		out = append(out, ss)
+	}
+	s.mu.Unlock()
+	names := map[identity.PublicKey]string{}
+	for i := range out {
+		ss := &out[i]
+		if !ss.HasBuddy {
+			continue
+		}
+		name, ok := names[ss.BuddyKey]
+		if !ok {
+			name = ss.BuddyKey.KeyID()
+			if b, err := s.n.store.BuddyByKey(s.ctx, ss.BuddyKey); err == nil {
+				name = s.n.DisplayName(b)
+			}
+			names[ss.BuddyKey] = name
+		}
+		ss.BuddyName = name
+	}
+	slices.SortFunc(out, func(a, b SessionStatus) int {
+		switch {
+		case a.Up != b.Up:
+			if a.Up {
+				return -1
+			}
+			return 1
+		case a.HasBuddy != b.HasBuddy:
+			if a.HasBuddy {
+				return -1
+			}
+			return 1
+		case a.BuddyName != b.BuddyName:
+			return strings.Compare(a.BuddyName, b.BuddyName)
+		}
+		return strings.Compare(string(a.Peer), string(b.Peer))
+	})
+	return out
 }
 
 // Rotate replaces the network key now (a new peer ID), as the daily

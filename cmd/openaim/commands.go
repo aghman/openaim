@@ -75,7 +75,8 @@ buddies have handle warnings), queued messages, and one line on the
 network, e.g. "online via relay, 3 sessions, DHT 12 peers" or "offline".
 --verbose adds everything else the daemon reports: version, data dir,
 start time, uptime, the buddy counts by state, the network in detail (our
-current peer ID, relay reservations, listen addresses, DHT and sessions),
+current peer ID, relay reservations, listen addresses, DHT, and every
+session: the buddy it belongs to, direct or relay, and since when),
 and a summary of the local metrics: rejected frames, deliveries and ACK
 latency, relay resets, handle warnings ("openaim metrics" has them all).
 --json prints the status only.
@@ -748,4 +749,26 @@ func networkRows(t *table, label func(string) cell, n *pb.NetworkStatus) {
 	for _, a := range n.GetListenAddrs() {
 		t.row(label("Listen"), cell{text: clean(a)})
 	}
+	for _, p := range n.GetSessions() {
+		t.row(label("Session"), sessionCell(p))
+	}
+}
+
+// sessionCell is one session in `status --verbose`: the buddy (or "-"),
+// the path and since when, and the peer ID.
+func sessionCell(p *pb.SessionInfo) cell {
+	who := "-"
+	if p.GetBuddyName() != "" {
+		who = clean(p.GetBuddyName())
+	}
+	var state, color string
+	switch {
+	case p.GetUp():
+		state = clean(p.GetPath()) + " since " + fmtTime(p.GetSince())
+	case p.GetKept():
+		state, color = "down, reconnecting", yellow
+	default:
+		state, color = "down", dim
+	}
+	return cell{text: fmt.Sprintf("%s  %s  %s", who, state, clean(p.GetPeerId())), color: color}
 }

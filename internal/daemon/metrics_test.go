@@ -262,8 +262,8 @@ func TestNetworkMetrics(t *testing.T) {
 	waitUntil(t, "a relay reset", func() bool { return a.Metrics().Value("openaim_ip_relay_resets_total") >= 1 })
 
 	// A lookup goes to the DHT and finds b's record.
-	if _, err := a.LookupBuddy(ctx, "bob"); err != nil {
-		t.Fatal(err)
+	if res, err := a.LookupBuddy(ctx, "bob"); err != nil || !res.Found || res.Err != nil || res.Record.ID != b.Network().PeerID {
+		t.Fatalf("lookup: %+v, %v", res, err)
 	}
 	if sa := a.Metrics(); sa.Value("openaim_rendezvous_lookups_total", "result", "ok") < 1 || sa.Value("openaim_dht_gets_total", "result", "ok") < 1 {
 		t.Errorf("lookups %+v gets %+v", sa.Family("openaim_rendezvous_lookups_total"), sa.Family("openaim_dht_gets_total"))

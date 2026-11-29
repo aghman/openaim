@@ -268,7 +268,7 @@ func TestNetworkTwoDaemons(t *testing.T) {
 	})
 	waitUntil(t, "a's rendezvous record names the new peer ID", func() bool {
 		ai, err := b.LookupBuddy(ctx, "alice")
-		return err == nil && ai.ID == now
+		return err == nil && ai.Found && ai.Err == nil && ai.Record.ID == now
 	})
 	m4, err := b.SendIM(ctx, "alice", "new phone who dis")
 	if err != nil {

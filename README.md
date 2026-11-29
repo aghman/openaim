@@ -43,6 +43,7 @@ Buddies are named by identity key, key ID (`~k3f9`), petname or handle.
 bin/openaim status [--verbose]                       # identity, presence, counts, handle warnings, one network line
                                                      #   ("online via relay, 3 sessions, DHT 12 peers"); --verbose: all of it, metrics
 bin/openaim metrics [--json]                         # every local metric (docs/metrics.md)
+bin/openaim lookup Bob [--json]                      # look Bob's rendezvous record up in the DHT now: peer ID, addresses, expiry
 bin/openaim invite [--qr] [--handle me.example.com]  # our invite link; --qr draws it as a QR code first
 bin/openaim add <identity-key> --petname Bob         # add a buddy (pending until they accept)
 bin/openaim add 'openaim:add/…?h=…&c=…'              # … or by invite link

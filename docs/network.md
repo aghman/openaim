@@ -10,7 +10,8 @@ How `openaimd` connects the IP pieces — `internal/transport/ip` ([ip-rotation-
 openaimd network init          # writes network.json (bootstrap + relay nodes) into the data dir, to edit
 openaimd run                   # joins the network; --listen ADDR (repeatable), --upnp, --offline
 openaimd run --public          # a relay + DHT bootstrap node, for publicly reachable machines
-openaim status --verbose       # peer ID, relay reservations, DHT, sessions, contact hint, metrics summary
+openaim status --verbose       # peer ID, relay reservations, DHT, sessions (buddy, direct/relay, since), contact hint, metrics
+openaim lookup <buddy>         # their rendezvous record now: peer ID, addresses, issued/expires, day; or why not found
 openaim metrics [--json]       # every local metric; see metrics.md
 ```
 
@@ -83,7 +84,9 @@ and presence follows.
   republished on rotation and address changes. The last seq signed per DHT key is kept in the store
   (`rendezvous_seqs`, migration 0007; pruned two days after its day), so a restart with the clock stepped back still
   signs above the records already out there. Accepted buddies without a live session are looked up with backoff
-  (30 s doubling to 30 min), and at once when an IM is queued for them; `LookupBuddy` does it on demand. Our own
+  (30 s doubling to 30 min), and at once when an IM is queued for them; the `LookupBuddy` RPC (`openaim lookup`)
+  does it on demand and returns the record (peer ID, addresses, issued/expires, day, seq) or, per day tried, why none
+  was usable. Our own
   record for a buddy skips the publisher's random spread (`Publisher.Hurry`) when we queue a message for them with no
   live route, when we start looking them up, and when they are newly accepted: they are probably looking for us too.
 - **Presence**: the tracker's Sender seals PRESENCE (no ACK, not persisted, seq from the same counter so two in one

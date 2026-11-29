@@ -124,6 +124,32 @@ func (s *server) CheckHandle(ctx context.Context, req *pb.CheckHandleRequest) (*
 	return &pb.CheckHandleResponse{Buddy: s.buddyPB(r.Buddy, &r.Check, det), Result: handleStatuses[r.Result]}, nil
 }
 
+func (s *server) LookupBuddy(ctx context.Context, req *pb.LookupBuddyRequest) (*pb.LookupBuddyResponse, error) {
+	r, err := s.n.LookupBuddy(ctx, req.GetBuddy())
+	if err != nil {
+		return nil, s.rpcError("LookupBuddy", err)
+	}
+	b, err := s.buddyWithCheck(ctx, r.Buddy)
+	if err != nil {
+		return nil, s.rpcError("LookupBuddy", err)
+	}
+	out := &pb.LookupBuddyResponse{Buddy: b, Found: r.Found, DaysTried: r.Days, Took: durationpb.New(r.Took)}
+	if r.Found {
+		f := r.Record
+		out.PeerId, out.IssuedAt, out.ExpiresAt, out.Day, out.Seq = f.ID.String(), ts(f.IssuedAt), ts(f.ExpiresAt), f.Day, f.Seq
+		for _, a := range f.Addrs {
+			out.Addrs = append(out.Addrs, a.String())
+		}
+	}
+	if r.Err != nil {
+		out.Error = errText(r.Err)
+	}
+	for _, d := range r.DayErrs {
+		out.DayErrors = append(out.DayErrors, &pb.LookupDayError{Day: d.Day, Error: errText(d.Err)})
+	}
+	return out, nil
+}
+
 func (s *server) SetBuddyHandle(ctx context.Context, req *pb.SetBuddyHandleRequest) (*pb.Buddy, error) {
 	b, c, err := s.n.SetBuddyHandle(ctx, req.GetBuddy(), req.GetHandle())
 	if err != nil {

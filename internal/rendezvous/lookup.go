@@ -54,8 +54,8 @@ func dayStart(day uint32) time.Time {
 // Lookup finds where a buddy is now. kdir is the buddy's directional key
 // toward us (Pair.Recv). It tries the days of LookupDays in parallel and
 // returns the valid, unexpired locator with the highest seq. Records that
-// fail any check are skipped; if none is left the error wraps ErrNotFound
-// and says why each day failed.
+// fail any check are skipped; if none is left the error is a *LookupError,
+// which matches ErrNotFound and says why each day failed.
 func Lookup(ctx context.Context, g Getter, kdir [32]byte, now time.Time) (Found, error) {
 	days := LookupDays(now)
 	found := make([]Found, len(days))
@@ -73,14 +73,28 @@ func Lookup(ctx context.Context, g Getter, kdir [32]byte, now time.Time) (Found,
 		}
 	}
 	if best < 0 {
-		var all []error
-		for i, day := range days {
-			all = append(all, fmt.Errorf("day %d: %w", day, errs[i]))
-		}
-		return Found{}, fmt.Errorf("%w: %w", ErrNotFound, errors.Join(all...))
+		return Found{}, &LookupError{Days: days, Errs: errs}
 	}
 	return found[best], nil
 }
+
+// LookupError is Lookup's error when no day had a usable record: why each
+// day tried failed. errors.Is matches it to ErrNotFound and to each day's
+// error.
+type LookupError struct {
+	Days []uint32
+	Errs []error // Errs[i] is why Days[i] failed
+}
+
+func (e *LookupError) Error() string {
+	all := make([]error, len(e.Days))
+	for i, day := range e.Days {
+		all[i] = fmt.Errorf("day %d: %w", day, e.Errs[i])
+	}
+	return ErrNotFound.Error() + ": " + errors.Join(all...).Error()
+}
+
+func (e *LookupError) Unwrap() []error { return append([]error{ErrNotFound}, e.Errs...) }
 
 func lookupDay(ctx context.Context, g Getter, k Keys, now time.Time) (Found, error) {
 	r, err := g.GetRendezvous(ctx, k.Key)

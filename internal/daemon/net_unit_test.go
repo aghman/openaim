@@ -16,6 +16,7 @@ import (
 	"github.com/aghman/openaim/internal/body"
 	"github.com/aghman/openaim/internal/daemon/nettest"
 	"github.com/aghman/openaim/internal/frame"
+	"github.com/aghman/openaim/internal/rendezvous"
 	"github.com/aghman/openaim/internal/router"
 	"github.com/aghman/openaim/internal/store"
 	"github.com/aghman/openaim/internal/transport/ip"
@@ -154,6 +155,27 @@ func TestNetworkSingleDaemon(t *testing.T) {
 	}
 	if _, err := a.LookupBuddy(ctx, "nobody"); !errors.Is(err, ErrUnknownBuddy) {
 		t.Fatalf("lookup of nobody: %v", err)
+	}
+	// A buddy who never published: nothing found, and why for each day.
+	ghost := peer(t, 7).Public()
+	if _, err := a.AddBuddy(ctx, ghost.String(), "Ghost", ""); err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.LookupBuddy(ctx, "Ghost")
+	if err != nil || res.Found || !errors.Is(res.Err, rendezvous.ErrNotFound) || res.Buddy.Key != ghost ||
+		len(res.Days) == 0 || len(res.DayErrs) != len(res.Days) || res.Took <= 0 {
+		t.Fatalf("lookup of a ghost: %+v, %v", res, err)
+	}
+	for i, d := range res.DayErrs {
+		if d.Day != res.Days[i] || d.Err == nil {
+			t.Errorf("day error %d: %+v", i, d)
+		}
+	}
+	if _, err := a.BlockBuddy(ctx, "Ghost"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.LookupBuddy(ctx, "Ghost"); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("lookup of a blocked buddy: %v", err)
 	}
 }
 

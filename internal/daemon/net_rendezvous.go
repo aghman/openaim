@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	lpeer "github.com/libp2p/go-libp2p/core/peer"
@@ -133,7 +134,7 @@ func (s *netState) lookup(ctx context.Context, id int64, k identity.PublicKey) (
 	}
 	h := router.IPHint{Peer: f.ID, Addrs: f.Addrs, Seq: f.Seq, IssuedAt: f.IssuedAt, ExpiresAt: f.ExpiresAt}
 	if err := s.rch.Update(id, router.FromRendezvous, h, s.n.now()); err != nil && !errors.Is(err, router.ErrStaleHint) {
-		return f, err
+		return f, fmt.Errorf("daemon: the route table refused the record: %w", err)
 	}
 	s.attribute(id, k, f.ID, false)
 	if !s.liveRoute(id) {
@@ -145,23 +146,62 @@ func (s *netState) lookup(ctx context.Context, id int64, k identity.PublicKey) (
 	return f, nil
 }
 
-// LookupBuddy looks an accepted buddy up in the DHT now and returns where
-// their rendezvous record says they are. The result also feeds the router,
-// and we announce ourselves there unless a session with them is live.
-func (n *Node) LookupBuddy(ctx context.Context, sel string) (lpeer.AddrInfo, error) {
+// LookupResult is what LookupBuddy found.
+type LookupResult struct {
+	Buddy store.Buddy
+	// Found is set when a valid, unexpired record was found; Record is it
+	// (its locator, day and seq).
+	Found  bool
+	Record rendezvous.Found
+	// Days are the UTC days tried (days since the OpenAIM epoch).
+	Days []uint32
+	// Err says why nothing usable was found (Found false), or, with Found,
+	// why the record could not be used. DayErrs has the reason per day
+	// when no day had a record.
+	Err     error
+	DayErrs []DayError
+	Took    time.Duration
+}
+
+// DayError is why a lookup found nothing under one day's key.
+type DayError struct {
+	Day uint32
+	Err error
+}
+
+// AddrInfo is the peer the record names.
+func (r LookupResult) AddrInfo() lpeer.AddrInfo { return r.Record.AddrInfo() }
+
+// LookupBuddy looks a buddy up in the DHT now (`openaim lookup`) and
+// reports what it found, or why it found nothing. A record found also feeds
+// the router, and we announce ourselves there unless a session with them is
+// live. Errors are for the call itself: no network, no such buddy, or a
+// blocked one.
+func (n *Node) LookupBuddy(ctx context.Context, sel string) (LookupResult, error) {
 	s := n.net
 	if s == nil {
-		return lpeer.AddrInfo{}, ErrOffline
+		return LookupResult{}, ErrOffline
 	}
 	b, err := n.FindBuddy(ctx, sel)
 	if err != nil {
-		return lpeer.AddrInfo{}, err
+		return LookupResult{}, err
 	}
+	if b.State == store.Blocked {
+		return LookupResult{}, fmt.Errorf("%w: %s", ErrBlocked, b.Key.KeyID())
+	}
+	start := time.Now()
+	res := LookupResult{Buddy: b, Days: rendezvous.LookupDays(n.now())}
 	f, err := s.lookup(ctx, b.ID, b.Key)
-	if err != nil {
-		return lpeer.AddrInfo{}, err
+	res.Took = time.Since(start)
+	res.Record, res.Found, res.Err = f, f.ID != "", err
+	var le *rendezvous.LookupError
+	if errors.As(err, &le) {
+		res.Days = le.Days
+		for i, d := range le.Days {
+			res.DayErrs = append(res.DayErrs, DayError{Day: d, Err: le.Errs[i]})
+		}
 	}
-	return f.AddrInfo(), nil
+	return res, nil
 }
 
 // seqStore is the publisher's rendezvous.SeqStore, in the node's store.

@@ -179,6 +179,14 @@ func networkPB(st *daemon.NetworkStatus) *pb.NetworkStatus {
 		out.Relays = append(out.Relays, &pb.RelayStatus{PeerId: r.ID.String(), Reserved: r.Reserved,
 			LastAttempt: ts(r.LastAttempt), Expires: ts(r.Expires), LastError: r.LastError})
 	}
+	for _, p := range st.Sessions {
+		si := &pb.SessionInfo{PeerId: p.Peer.String(), Up: p.Up, Path: p.Path, Relayed: p.Relayed, Since: ts(p.Since),
+			Kept: p.Kept, InboundStreams: uint32(p.Inbound), OutboundStreams: uint32(p.Outbound)}
+		if p.HasBuddy {
+			si.BuddyKey, si.BuddyName = p.BuddyKey.String(), p.BuddyName
+		}
+		out.Sessions = append(out.Sessions, si)
+	}
 	return out
 }
 

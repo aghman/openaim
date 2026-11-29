@@ -242,6 +242,11 @@ func (s *netState) sessionEventLoop() {
 	for e := range s.sess.Events() {
 		s.mu.Lock()
 		k, ok := s.peerOf[e.Peer]
+		if !e.Up {
+			delete(s.upSince, e.Peer)
+		} else if _, was := s.upSince[e.Peer]; !was {
+			s.upSince[e.Peer] = e.At
+		}
 		s.mu.Unlock()
 		if e.Up {
 			relayed[e.Peer] = e.Relayed
