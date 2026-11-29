@@ -291,6 +291,44 @@ func TestLooksLikeHandle(t *testing.T) {
 	}
 }
 
+func TestSetHandle(t *testing.T) {
+	t.Parallel()
+	z := newZone(t)
+	x := newHandlesH(t, z)
+	bob, carol := peer(t, 2), peer(t, 3)
+	z.set("bob.example.com", bob)
+	z.set("carol.example.com", carol)
+	x.ok("add", bob.Public().String(), "--petname", "Bob")
+
+	r := x.ok("set-handle", "Bob", "bob")
+	if want := "bob.example.com verified: it proves Bob (" + bob.Public().KeyID() + "); it is now their handle."; strings.TrimSpace(r.stdout) != want {
+		t.Fatalf("set-handle: %q, want %q", r.stdout, want)
+	}
+	if m := jsonObj(t, x.ok("--json", "set-handle", "Bob", "bob.example.com").stdout); m["handle"] != "bob.example.com" ||
+		m["handle_status"] != "HANDLE_STATUS_VERIFIED" || m["identity_key"] != bob.Public().String() {
+		t.Fatalf("set-handle json %v", m)
+	}
+	// Someone else's handle is refused, and the pin and handle stay.
+	r = x.code(exitError, "set-handle", "Bob", "carol.example.com")
+	if !strings.Contains(r.stderr, "different key") || !strings.Contains(r.stderr, "stays pinned to "+bob.Public().KeyID()) {
+		t.Fatalf("set-handle to another key: %q", r.stderr)
+	}
+	if m := jsonObj(t, x.code(exitError, "--json", "set-handle", "Bob", "nobody.example.com").stderr); m["reason"] != api.ReasonHandleUnverified {
+		t.Fatalf("set-handle unverified json %v", m)
+	}
+	if r := x.ok("buddies"); !strings.Contains(r.stdout, "bob") || strings.Contains(r.stdout, "carol") {
+		t.Fatalf("buddies after refusal:\n%s", r.stdout)
+	}
+	r = x.ok("set-handle", "Bob", "--clear")
+	if !strings.Contains(r.stdout, "Bob ("+bob.Public().KeyID()+") has no handle now.") {
+		t.Fatalf("set-handle --clear: %q", r.stdout)
+	}
+	x.code(exitUsage, "set-handle", "Bob")
+	x.code(exitUsage, "set-handle", "Bob", "")
+	x.code(exitUsage, "set-handle", "Bob", "x.example.com", "--clear")
+	x.code(exitNotFound, "set-handle", "nobody", "bob.example.com")
+}
+
 func TestIsBareLabel(t *testing.T) {
 	for s, want := range map[string]bool{
 		"skaterdude99": true, "SkaterDude99": true, "a-b": true, " bob ": true,

@@ -119,6 +119,16 @@ service Daemon {
   // key never changes, whatever the outcome.
   rpc CheckHandle(CheckHandleRequest) returns (CheckHandleResponse);
 
+  // Attaches a handle to a buddy already on the list, or replaces its
+  // handle (`openaim set-handle`): the handle is verified over DoH and kept
+  // only if it proves the buddy's pinned key. It never re-pins: a handle
+  // that proves another key, or nothing, is FAILED_PRECONDITION
+  // (HANDLE_UNVERIFIED), a lookup that couldn't be done UNAVAILABLE
+  // (HANDLE_LOOKUP_UNAVAILABLE), and the buddy is left as it was. A bare
+  // label means that label under the registry, as in AddBuddy. An empty
+  // handle removes the buddy's handle and its check state.
+  rpc SetBuddyHandle(SetBuddyHandleRequest) returns (Buddy);
+
   // Seals an IM once and queues it for delivery (design §8.2). The returned
   // msg_id identifies it in History and events from then on.
   rpc SendIM(SendIMRequest) returns (SendIMResponse);
@@ -453,6 +463,11 @@ message SafetyNumber {
 
 message CheckHandleRequest {
   string buddy = 1; // BuddySelector
+}
+
+message SetBuddyHandleRequest {
+  string buddy = 1;  // BuddySelector
+  string handle = 2; // e.g. "bob.example.com", "@Bob.Example.com", "bob"; empty removes it
 }
 
 message CheckHandleResponse {

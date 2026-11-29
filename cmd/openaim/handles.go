@@ -112,6 +112,60 @@ func isBareLabel(s string) bool {
 	return true
 }
 
+// ---- set-handle
+
+var rpcSetBuddyHandle = func(c pb.DaemonClient, ctx context.Context, r *pb.SetBuddyHandleRequest) (*pb.Buddy, error) {
+	return c.SetBuddyHandle(ctx, r)
+}
+
+var cmdSetHandle = &command{
+	name: "set-handle", synopsis: "<buddy> <handle> | <buddy> --clear", summary: "attach a verified handle to a buddy you already have",
+	help: `Looks the handle up over DNS-over-HTTPS and keeps it only if it proves
+the key the buddy was added with; it replaces any handle the buddy had. It
+never changes that key: a handle that proves another key, or nothing,
+is refused (exit 1) and the buddy is left as it was. A bare name such as
+bob is the handle under the daemon's registry. --clear removes the
+buddy's handle.
+`,
+	setup: func(fs *flag.FlagSet) runFunc {
+		remove := fs.Bool("clear", false, "remove the buddy's handle")
+		return func(ctx context.Context, cl *cli, args []string) error {
+			switch {
+			case *remove:
+				if err := nargs(args, 1, 1); err != nil {
+					return err
+				}
+			default:
+				if err := nargs(args, 2, 2); err != nil {
+					return err
+				}
+				if strings.TrimSpace(args[1]) == "" {
+					return usageErrorf("empty handle (use --clear to remove one)")
+				}
+			}
+			req := &pb.SetBuddyHandleRequest{Buddy: args[0]}
+			if !*remove {
+				req.Handle = args[1]
+			}
+			b, err := unary(ctx, cl, rpcSetBuddyHandle, req)
+			if err != nil {
+				return err
+			}
+			if cl.g.json {
+				return cl.emit(b)
+			}
+			s := cl.style()
+			if *remove {
+				fmt.Fprintf(cl.e.stdout, "%s (%s) has no handle now.\n", buddyName(b), clean(b.GetKeyId()))
+				return nil
+			}
+			fmt.Fprintf(cl.e.stdout, "%s %s: it proves %s (%s); it is now their handle.\n", clean(b.GetHandle()),
+				s.paint(green, "verified"), buddyName(b), clean(b.GetKeyId()))
+			return nil
+		}
+	},
+}
+
 // ---- check-handle
 
 var cmdCheckHandle = &command{

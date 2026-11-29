@@ -80,6 +80,9 @@ type Initialized struct {
 	BackupPath string
 	// Buddies is how many buddies were restored from FromBackup.
 	Buddies int
+	// HandleRechecks is how many of the backup's buddies have a handle
+	// that the daemon re-checks as soon as it starts (restoreBuddies).
+	HandleRechecks int
 }
 
 // Init is InitIdentity, returning only the identity.
@@ -255,11 +258,11 @@ func InitIdentity(ctx context.Context, cfg InitConfig) (*Initialized, error) {
 	}
 	res.RecoveryKey = recoveryPub
 	if cfg.FromBackup != nil {
-		n, err := restoreBuddies(ctx, st, pub, cfg.FromBackup.Buddies)
+		n, rechecks, err := restoreBuddies(ctx, st, pub, cfg.FromBackup.Buddies)
 		if err != nil {
 			return res, err
 		}
-		res.Buddies = n
+		res.Buddies, res.HandleRechecks = n, rechecks
 	}
 	return res, nil
 }
@@ -281,8 +284,13 @@ func newRecoveryKey(k identity.PublicKey) (*identity.Identity, error) {
 // restoreBuddies adds a backup's buddies that aren't in the store yet, and
 // returns how many it added. A pinned recovery key comes back only if it
 // still passes the pinning rule; labels that no longer pass are dropped.
-func restoreBuddies(ctx context.Context, st *store.Store, me identity.PublicKey, bs []store.Buddy) (int, error) {
-	added := 0
+//
+// Every restored buddy with a handle gets its handle re-checked as soon as
+// the daemon starts, since the backup holds no check state (and the format
+// stays as it is): an added buddy has none, which makes it due at once,
+// and one already in the store with the same handle has its next check
+// moved to now. rechecks counts both.
+func restoreBuddies(ctx context.Context, st *store.Store, me identity.PublicKey, bs []store.Buddy) (added, rechecks int, err error) {
 	now := time.Now()
 	for _, b := range bs {
 		if b.Key == me {
@@ -299,13 +307,26 @@ func restoreBuddies(ctx context.Context, st *store.Store, me identity.PublicKey,
 		}
 		b.ID, b.AddedAt = 0, now
 		if _, err := st.AddBuddy(ctx, b); errors.Is(err, store.ErrDuplicate) {
+			ex, err := st.BuddyByKey(ctx, b.Key)
+			if err != nil {
+				return added, rechecks, err
+			}
+			if b.Handle != "" && ex.Handle == b.Handle {
+				if err := st.ScheduleHandleCheck(ctx, ex.ID, now); err != nil {
+					return added, rechecks, err
+				}
+				rechecks++
+			}
 			continue
 		} else if err != nil {
-			return added, err
+			return added, rechecks, err
 		}
 		added++
+		if b.Handle != "" {
+			rechecks++ // never checked: due at once
+		}
 	}
-	return added, nil
+	return added, rechecks, nil
 }
 
 // WriteNewPrivateFile writes data to path, which must not exist, with mode

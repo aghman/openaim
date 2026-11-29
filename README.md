@@ -50,6 +50,7 @@ bin/openaim add bob.example.com                      # … or by handle (verifie
 bin/openaim add skaterdude99                         # … a bare name is the handle under `openaimd run --registry`
 bin/openaim accept|decline|block <buddy>             # answer a buddy request
 bin/openaim rename <buddy> Bob [--group Friends]     # your petname and group for a buddy
+bin/openaim set-handle Bob bob.example.com           # attach a handle to a buddy: kept only if it proves their pinned key
 bin/openaim check-handle Bob                         # re-check a handle: verified / ⚠ moved / ⚠ unverified / unreachable
 bin/openaim buddies                                  # the list, by group, with verified marks and handle warnings
 bin/openaim verify Bob [--confirm]                   # safety number; --confirm marks it checked

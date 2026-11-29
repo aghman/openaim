@@ -124,6 +124,18 @@ func (s *server) CheckHandle(ctx context.Context, req *pb.CheckHandleRequest) (*
 	return &pb.CheckHandleResponse{Buddy: s.buddyPB(r.Buddy, &r.Check, det), Result: handleStatuses[r.Result]}, nil
 }
 
+func (s *server) SetBuddyHandle(ctx context.Context, req *pb.SetBuddyHandleRequest) (*pb.Buddy, error) {
+	b, c, err := s.n.SetBuddyHandle(ctx, req.GetBuddy(), req.GetHandle())
+	if err != nil {
+		return nil, s.rpcError("SetBuddyHandle", err)
+	}
+	det, err := s.n.Details(ctx, b)
+	if err != nil {
+		return nil, s.rpcError("SetBuddyHandle", err)
+	}
+	return s.buddyPB(b, c, det), nil
+}
+
 func (s *server) CreateInvite(_ context.Context, req *pb.CreateInviteRequest) (*pb.CreateInviteResponse, error) {
 	inv, err := s.n.CreateInvite(daemon.InviteOptions{Handle: req.GetHandle(), ContactHint: req.GetContactHint()})
 	if err != nil {

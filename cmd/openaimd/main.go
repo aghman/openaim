@@ -509,6 +509,9 @@ func runInit(ctx context.Context, args []string, e env) error {
 	}
 	if *restoreBackup != "" {
 		fmt.Fprintf(bw, "  buddies restored: %d\n", res.Buddies)
+		if res.HandleRechecks > 0 {
+			fmt.Fprintf(bw, "  handles to re-check: %d (as soon as openaimd starts)\n", res.HandleRechecks)
+		}
 	}
 	if res.BackupPath != "" {
 		fmt.Fprintf(bw, "  backup: %s\n\n", res.BackupPath)

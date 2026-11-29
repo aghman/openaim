@@ -70,6 +70,7 @@ const (
 	Daemon_SetBuddyVerified_FullMethodName = "/openaim.api.v1.Daemon/SetBuddyVerified"
 	Daemon_GetSafetyNumber_FullMethodName  = "/openaim.api.v1.Daemon/GetSafetyNumber"
 	Daemon_CheckHandle_FullMethodName      = "/openaim.api.v1.Daemon/CheckHandle"
+	Daemon_SetBuddyHandle_FullMethodName   = "/openaim.api.v1.Daemon/SetBuddyHandle"
 	Daemon_SendIM_FullMethodName           = "/openaim.api.v1.Daemon/SendIM"
 	Daemon_History_FullMethodName          = "/openaim.api.v1.Daemon/History"
 	Daemon_SetPresence_FullMethodName      = "/openaim.api.v1.Daemon/SetPresence"
@@ -144,6 +145,15 @@ type DaemonClient interface {
 	// next check. FAILED_PRECONDITION if the buddy has no handle. The pinned
 	// key never changes, whatever the outcome.
 	CheckHandle(ctx context.Context, in *CheckHandleRequest, opts ...grpc.CallOption) (*CheckHandleResponse, error)
+	// Attaches a handle to a buddy already on the list, or replaces its
+	// handle (`openaim set-handle`): the handle is verified over DoH and kept
+	// only if it proves the buddy's pinned key. It never re-pins: a handle
+	// that proves another key, or nothing, is FAILED_PRECONDITION
+	// (HANDLE_UNVERIFIED), a lookup that couldn't be done UNAVAILABLE
+	// (HANDLE_LOOKUP_UNAVAILABLE), and the buddy is left as it was. A bare
+	// label means that label under the registry, as in AddBuddy. An empty
+	// handle removes the buddy's handle and its check state.
+	SetBuddyHandle(ctx context.Context, in *SetBuddyHandleRequest, opts ...grpc.CallOption) (*Buddy, error)
 	// Seals an IM once and queues it for delivery (design §8.2). The returned
 	// msg_id identifies it in History and events from then on.
 	SendIM(ctx context.Context, in *SendIMRequest, opts ...grpc.CallOption) (*SendIMResponse, error)
@@ -335,6 +345,16 @@ func (c *daemonClient) CheckHandle(ctx context.Context, in *CheckHandleRequest, 
 	return out, nil
 }
 
+func (c *daemonClient) SetBuddyHandle(ctx context.Context, in *SetBuddyHandleRequest, opts ...grpc.CallOption) (*Buddy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Buddy)
+	err := c.cc.Invoke(ctx, Daemon_SetBuddyHandle_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *daemonClient) SendIM(ctx context.Context, in *SendIMRequest, opts ...grpc.CallOption) (*SendIMResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SendIMResponse)
@@ -488,6 +508,15 @@ type DaemonServer interface {
 	// next check. FAILED_PRECONDITION if the buddy has no handle. The pinned
 	// key never changes, whatever the outcome.
 	CheckHandle(context.Context, *CheckHandleRequest) (*CheckHandleResponse, error)
+	// Attaches a handle to a buddy already on the list, or replaces its
+	// handle (`openaim set-handle`): the handle is verified over DoH and kept
+	// only if it proves the buddy's pinned key. It never re-pins: a handle
+	// that proves another key, or nothing, is FAILED_PRECONDITION
+	// (HANDLE_UNVERIFIED), a lookup that couldn't be done UNAVAILABLE
+	// (HANDLE_LOOKUP_UNAVAILABLE), and the buddy is left as it was. A bare
+	// label means that label under the registry, as in AddBuddy. An empty
+	// handle removes the buddy's handle and its check state.
+	SetBuddyHandle(context.Context, *SetBuddyHandleRequest) (*Buddy, error)
 	// Seals an IM once and queues it for delivery (design §8.2). The returned
 	// msg_id identifies it in History and events from then on.
 	SendIM(context.Context, *SendIMRequest) (*SendIMResponse, error)
@@ -580,6 +609,9 @@ func (UnimplementedDaemonServer) GetSafetyNumber(context.Context, *GetSafetyNumb
 }
 func (UnimplementedDaemonServer) CheckHandle(context.Context, *CheckHandleRequest) (*CheckHandleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckHandle not implemented")
+}
+func (UnimplementedDaemonServer) SetBuddyHandle(context.Context, *SetBuddyHandleRequest) (*Buddy, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetBuddyHandle not implemented")
 }
 func (UnimplementedDaemonServer) SendIM(context.Context, *SendIMRequest) (*SendIMResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendIM not implemented")
@@ -878,6 +910,24 @@ func _Daemon_CheckHandle_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Daemon_SetBuddyHandle_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetBuddyHandleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaemonServer).SetBuddyHandle(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Daemon_SetBuddyHandle_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaemonServer).SetBuddyHandle(ctx, req.(*SetBuddyHandleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Daemon_SendIM_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SendIMRequest)
 	if err := dec(in); err != nil {
@@ -1077,6 +1127,10 @@ var Daemon_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CheckHandle",
 			Handler:    _Daemon_CheckHandle_Handler,
+		},
+		{
+			MethodName: "SetBuddyHandle",
+			Handler:    _Daemon_SetBuddyHandle_Handler,
 		},
 		{
 			MethodName: "SendIM",
