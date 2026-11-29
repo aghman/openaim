@@ -31,6 +31,7 @@ import (
 	"github.com/aghman/openaim/internal/api"
 	pb "github.com/aghman/openaim/internal/apipb"
 	"github.com/aghman/openaim/internal/daemon"
+	"github.com/aghman/openaim/internal/prompt"
 )
 
 // Exit codes. Scripts can branch on them.
@@ -80,10 +81,11 @@ func newEnv(stdin io.Reader, stdout, stderr io.Writer) *env {
 	}
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		fd := int(f.Fd())
-		e.readSecret = func(prompt string) ([]byte, error) {
-			fmt.Fprint(stderr, prompt)
-			b, err := term.ReadPassword(fd)
-			fmt.Fprintln(stderr)
+		e.readSecret = func(msg string) ([]byte, error) {
+			b, err := prompt.Secret(fd, stderr, msg)
+			if errors.Is(err, prompt.ErrInterrupted) {
+				return nil, &cliError{code: exitError, kind: "canceled", msg: "canceled"}
+			}
 			return b, err
 		}
 	}

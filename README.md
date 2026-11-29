@@ -28,7 +28,8 @@ bin/openaimd network init      # write network.json (bootstrap and relay nodes) 
 bin/openaimd run --public      # a relay + DHT bootstrap node with a fixed peer ID, for public machines
 ```
 
-The keystore passphrase comes from `--passphrase-file`, `$OPENAIM_PASSPHRASE`, or a terminal prompt.
+The keystore passphrase comes from `--passphrase-file`, `$OPENAIM_PASSPHRASE`, or a terminal prompt
+without echo; Ctrl-C at any passphrase prompt (here, `openaim backup export`, `openaim tui`) stops at once.
 No community bootstrap or relay nodes are operated yet: list one you run (`--public`) in both daemons'
 `network.json`. How the daemon wires the network is in [docs/network.md](docs/network.md).
 Regenerate the API stubs with `scripts/gen-apipb.sh` (needs `protoc-gen-go` and `protoc-gen-go-grpc`).

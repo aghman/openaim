@@ -35,6 +35,7 @@ import (
 	"github.com/aghman/openaim/internal/invite"
 	"github.com/aghman/openaim/internal/keystore"
 	"github.com/aghman/openaim/internal/metrics"
+	"github.com/aghman/openaim/internal/prompt"
 	"github.com/aghman/openaim/internal/transport/ip"
 )
 
@@ -88,11 +89,8 @@ type env struct {
 func main() {
 	e := env{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv}
 	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
-		e.readSecret = func(prompt string) ([]byte, error) {
-			fmt.Fprint(os.Stderr, prompt)
-			b, err := term.ReadPassword(fd)
-			fmt.Fprintln(os.Stderr)
-			return b, err
+		e.readSecret = func(msg string) ([]byte, error) {
+			return prompt.Secret(fd, os.Stderr, msg)
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -128,6 +126,9 @@ func run(ctx context.Context, args []string, e env) int {
 		return 0
 	case errors.Is(err, errUsage):
 		return 2
+	case errors.Is(err, prompt.ErrInterrupted):
+		fmt.Fprintln(e.stderr, "openaimd:", err)
+		return prompt.ExitInterrupted
 	default:
 		fmt.Fprintln(e.stderr, "openaimd:", err)
 		return 1

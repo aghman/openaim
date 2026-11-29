@@ -16,6 +16,7 @@ import (
 	pb "github.com/aghman/openaim/internal/apipb"
 	"github.com/aghman/openaim/internal/daemon"
 	"github.com/aghman/openaim/internal/keystore"
+	"github.com/aghman/openaim/internal/prompt"
 	"github.com/aghman/openaim/internal/transport/ip"
 )
 
@@ -329,5 +330,20 @@ func TestRunNetworkFlags(t *testing.T) {
 	}
 	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--listen", "/ip4/127.0.0.1/tcp/0"); r.code != 1 || !strings.Contains(r.stderr, "network init --force") {
 		t.Fatalf("broken network.json: %+v", r)
+	}
+}
+
+// Ctrl-C at a passphrase prompt stops init with the interrupt status.
+func TestPromptInterrupted(t *testing.T) {
+	t.Parallel()
+	dir := shortDir(t)
+	var errb bytes.Buffer
+	e := env{stdin: strings.NewReader(""), stdout: &bytes.Buffer{}, stderr: &errb, getenv: func(string) string { return "" },
+		readSecret: func(string) ([]byte, error) { return nil, prompt.ErrInterrupted }}
+	if code := run(context.Background(), []string{"init", "--data-dir", dir, "--no-recovery-key"}, e); code != prompt.ExitInterrupted || !strings.Contains(errb.String(), "interrupted") {
+		t.Fatalf("init interrupted: exit %d, %q", code, errb.String())
+	}
+	if _, err := os.Stat(daemon.PathsFor(dir).Keystore); err == nil {
+		t.Fatal("init wrote a keystore after the interrupt")
 	}
 }
