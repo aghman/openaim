@@ -186,6 +186,9 @@ func TestDefaultDataDir(t *testing.T) {
 
 func TestLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), LockFile)
+	if held, _, err := LockHeld(path); held || err != nil {
+		t.Fatalf("LockHeld before any lock: %v, %v", held, err)
+	}
 	l, err := AcquireLock(path)
 	if err != nil {
 		t.Fatal(err)
@@ -193,8 +196,14 @@ func TestLock(t *testing.T) {
 	if _, err := AcquireLock(path); !errors.Is(err, ErrLocked) {
 		t.Fatalf("second lock: %v", err)
 	}
+	if held, pid, err := LockHeld(path); !held || pid != os.Getpid() || err != nil {
+		t.Fatalf("LockHeld while locked: %v, pid %d, %v", held, pid, err)
+	}
 	if err := l.Release(); err != nil {
 		t.Fatal(err)
+	}
+	if held, _, err := LockHeld(path); held || err != nil {
+		t.Fatalf("LockHeld after release: %v, %v", held, err)
 	}
 	l, err = AcquireLock(path)
 	if err != nil {

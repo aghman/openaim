@@ -385,7 +385,12 @@ const (
 type Presence struct {
 	State PresenceState `json:"state"`
 	Away  string        `json:"away,omitempty"`
-	Since time.Time     `json:"since"`
+	// SavedAway is the away message last set with SetPresence, kept apart
+	// from the current state as AIM did: coming back keeps it, and going
+	// away with PresenceOptions.UseSavedAway reuses it. Auto-away doesn't
+	// change it.
+	SavedAway string    `json:"saved_away,omitempty"`
+	Since     time.Time `json:"since"`
 }
 
 const metaPresence = "presence"
@@ -403,6 +408,9 @@ func (n *Node) loadPresence(ctx context.Context) error {
 		n.log.Warn("ignoring unreadable saved presence", "err", err)
 		return nil
 	}
+	if p.SavedAway == "" && p.State == Away {
+		p.SavedAway = p.Away // saved before SavedAway existed
+	}
 	n.presence = p
 	return nil
 }
@@ -414,9 +422,25 @@ func (n *Node) Presence() Presence {
 	return n.presence
 }
 
+// PresenceOptions are the arguments of SetPresenceWith.
+type PresenceOptions struct {
+	State PresenceState
+	Away  string
+	// UseSavedAway, with State Away and no Away text, goes away with the
+	// saved away message (Presence.SavedAway). Ignored otherwise.
+	UseSavedAway bool
+}
+
 // SetPresence changes our presence and away message and saves them. With a
 // network, buddies with a session up are told at once.
 func (n *Node) SetPresence(ctx context.Context, state PresenceState, away string) (Presence, error) {
+	return n.SetPresenceWith(ctx, PresenceOptions{State: state, Away: away})
+}
+
+// SetPresenceWith is SetPresence with options. Going away with a message
+// saves it as Presence.SavedAway; nothing else changes the saved message.
+func (n *Node) SetPresenceWith(ctx context.Context, o PresenceOptions) (Presence, error) {
+	state, away := o.State, o.Away
 	if state < Online || state > Offline {
 		return Presence{}, fmt.Errorf("%w: presence state %d", ErrInvalid, state)
 	}
@@ -429,6 +453,14 @@ func (n *Node) SetPresence(ctx context.Context, state PresenceState, away string
 	p := n.presence
 	if p.State != state {
 		p.Since = n.now()
+	}
+	if state == Away {
+		if away == "" && o.UseSavedAway {
+			away = p.SavedAway
+		}
+		if away != "" {
+			p.SavedAway = away
+		}
 	}
 	p.State, p.Away = state, away
 	n.presence = p

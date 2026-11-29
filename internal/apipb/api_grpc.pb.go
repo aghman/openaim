@@ -119,7 +119,8 @@ type DaemonClient interface {
 	// Removes a buddy with its queued messages and history. Removing an
 	// ACCEPTED buddy rotates our presence key (design §5.4): every remaining
 	// ACCEPTED buddy is sent the new one in a BUDDY_ACCEPT, retried until
-	// acked; the removed buddy is sent nothing.
+	// acked; the removed buddy is sent nothing. The reply has the buddy as it
+	// was.
 	RemoveBuddy(ctx context.Context, in *RemoveBuddyRequest, opts ...grpc.CallOption) (*RemoveBuddyResponse, error)
 	// Records that the user checked (or un-checked) the buddy's safety number.
 	SetBuddyVerified(ctx context.Context, in *SetBuddyVerifiedRequest, opts ...grpc.CallOption) (*Buddy, error)
@@ -135,7 +136,10 @@ type DaemonClient interface {
 	// A buddy's recent IMs, both directions, oldest first.
 	History(ctx context.Context, in *HistoryRequest, opts ...grpc.CallOption) (*HistoryResponse, error)
 	// Sets our presence and away message (`openaim away`). It persists across
-	// daemon restarts, and buddies with a session up are told at once.
+	// daemon restarts, and buddies with a session up are told at once. The
+	// last away message set is also saved apart from the current state, as
+	// AIM did: coming back keeps it, and going away again with
+	// use_saved_away_message reuses it.
 	SetPresence(ctx context.Context, in *SetPresenceRequest, opts ...grpc.CallOption) (*Presence, error)
 	// Reports the user's last activity (keystrokes, mouse, a sent IM) from a
 	// frontend, for idle detection (design §11.1): after 10 minutes without
@@ -152,7 +156,14 @@ type DaemonClient interface {
 	// and the recovery seed when an earlier backup that holds it is passed in
 	// (the daemon never keeps the recovery seed; see ExportBackupRequest).
 	ExportBackup(ctx context.Context, in *ExportBackupRequest, opts ...grpc.CallOption) (*ExportBackupResponse, error)
-	// Stops the daemon gracefully. It replies first, then stops.
+	// Stops the daemon gracefully. It replies first, then stops: event streams
+	// end, in-flight calls finish (for a few seconds at most), buddies are told
+	// we signed off, the socket is removed, and last the data directory's lock
+	// (openaimd.pid, an OS file lock) is released. A client that must wait
+	// for the daemon to be gone, to restart it on the same data directory,
+	// polls that lock (`openaim shutdown --wait`); waiting inside this call
+	// can't work, since stopping waits for calls in flight, this one
+	// included.
 	Shutdown(ctx context.Context, in *ShutdownRequest, opts ...grpc.CallOption) (*ShutdownResponse, error)
 	// The daemon's local metrics (design §9, docs/metrics.md): counters,
 	// gauges and summaries since it started (`openaim metrics`,
@@ -452,7 +463,8 @@ type DaemonServer interface {
 	// Removes a buddy with its queued messages and history. Removing an
 	// ACCEPTED buddy rotates our presence key (design §5.4): every remaining
 	// ACCEPTED buddy is sent the new one in a BUDDY_ACCEPT, retried until
-	// acked; the removed buddy is sent nothing.
+	// acked; the removed buddy is sent nothing. The reply has the buddy as it
+	// was.
 	RemoveBuddy(context.Context, *RemoveBuddyRequest) (*RemoveBuddyResponse, error)
 	// Records that the user checked (or un-checked) the buddy's safety number.
 	SetBuddyVerified(context.Context, *SetBuddyVerifiedRequest) (*Buddy, error)
@@ -468,7 +480,10 @@ type DaemonServer interface {
 	// A buddy's recent IMs, both directions, oldest first.
 	History(context.Context, *HistoryRequest) (*HistoryResponse, error)
 	// Sets our presence and away message (`openaim away`). It persists across
-	// daemon restarts, and buddies with a session up are told at once.
+	// daemon restarts, and buddies with a session up are told at once. The
+	// last away message set is also saved apart from the current state, as
+	// AIM did: coming back keeps it, and going away again with
+	// use_saved_away_message reuses it.
 	SetPresence(context.Context, *SetPresenceRequest) (*Presence, error)
 	// Reports the user's last activity (keystrokes, mouse, a sent IM) from a
 	// frontend, for idle detection (design §11.1): after 10 minutes without
@@ -485,7 +500,14 @@ type DaemonServer interface {
 	// and the recovery seed when an earlier backup that holds it is passed in
 	// (the daemon never keeps the recovery seed; see ExportBackupRequest).
 	ExportBackup(context.Context, *ExportBackupRequest) (*ExportBackupResponse, error)
-	// Stops the daemon gracefully. It replies first, then stops.
+	// Stops the daemon gracefully. It replies first, then stops: event streams
+	// end, in-flight calls finish (for a few seconds at most), buddies are told
+	// we signed off, the socket is removed, and last the data directory's lock
+	// (openaimd.pid, an OS file lock) is released. A client that must wait
+	// for the daemon to be gone, to restart it on the same data directory,
+	// polls that lock (`openaim shutdown --wait`); waiting inside this call
+	// can't work, since stopping waits for calls in flight, this one
+	// included.
 	Shutdown(context.Context, *ShutdownRequest) (*ShutdownResponse, error)
 	// The daemon's local metrics (design §9, docs/metrics.md): counters,
 	// gauges and summaries since it started (`openaim metrics`,

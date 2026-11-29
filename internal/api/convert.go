@@ -182,7 +182,7 @@ var presenceFromPB = map[pb.PresenceState]daemon.PresenceState{
 }
 
 func presencePB(p daemon.Presence) *pb.Presence {
-	return &pb.Presence{State: presenceToPB[p.State], AwayMessage: p.Away, Since: ts(p.Since)}
+	return &pb.Presence{State: presenceToPB[p.State], AwayMessage: p.Away, Since: ts(p.Since), SavedAwayMessage: p.SavedAway}
 }
 
 func (s *server) eventPB(e daemon.Event) *pb.Event {

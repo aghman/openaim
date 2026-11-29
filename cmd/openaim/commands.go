@@ -263,13 +263,27 @@ var cmdRemove = &command{
 			if err := nargs(args, 1, 1); err != nil {
 				return err
 			}
-			if _, err := unary(ctx, cl, rpcRemoveBuddy, &pb.RemoveBuddyRequest{Buddy: args[0]}); err != nil {
+			r, err := unary(ctx, cl, rpcRemoveBuddy, &pb.RemoveBuddyRequest{Buddy: args[0]})
+			if err != nil {
 				return err
 			}
+			b := r.GetBuddy()
 			if cl.g.json {
-				return cl.emit(map[string]any{"removed": args[0]})
+				obj := map[string]any{"removed": args[0]}
+				if b != nil {
+					raw, err := protoRaw(b)
+					if err != nil {
+						return err
+					}
+					obj["buddy"] = raw
+				}
+				return cl.emit(obj)
 			}
-			fmt.Fprintf(cl.e.stdout, "Removed %s.\n", clean(args[0]))
+			if b == nil { // a daemon from before RemoveBuddyResponse.buddy
+				fmt.Fprintf(cl.e.stdout, "Removed %s.\n", clean(args[0]))
+				return nil
+			}
+			fmt.Fprintf(cl.e.stdout, "Removed %s (%s).\n", buddyName(b), clean(b.GetKeyId()))
 			return nil
 		}
 	},
@@ -467,33 +481,40 @@ func withBold(c string) string {
 // ---- away / back
 
 var cmdAway = &command{
-	name: "away", synopsis: "[message...]", summary: "set yourself away, with an optional away message",
+	name: "away", synopsis: "[--none | message...]", summary: "set yourself away, with an away message",
 	help: `The words are joined with spaces. %n, %d and %t in the message become the
-buddy's name, the date and the time when it is sent. The presence persists
-across daemon restarts.
+buddy's name, the date and the time when it is sent. The message is saved:
+without one, away reuses the last away message you set (as AIM did), and
+"openaim back" keeps it for next time. --none goes away without a message.
+The presence persists across daemon restarts.
 `,
 	noIntersperse: true,
-	setup: func(*flag.FlagSet) runFunc {
+	setup: func(fs *flag.FlagSet) runFunc {
+		none := fs.Bool("none", false, "go away without an away message (the saved one is kept)")
 		return func(ctx context.Context, cl *cli, args []string) error {
-			return cl.setPresence(ctx, pb.PresenceState_PRESENCE_STATE_AWAY, strings.Join(args, " "))
+			if *none && len(args) > 0 {
+				return usageErrorf("--none takes no message")
+			}
+			return cl.setPresence(ctx, &pb.SetPresenceRequest{State: pb.PresenceState_PRESENCE_STATE_AWAY,
+				AwayMessage: strings.Join(args, " "), UseSavedAwayMessage: len(args) == 0 && !*none})
 		}
 	},
 }
 
 var cmdBack = &command{
-	name: "back", summary: "come back from away (online, away message cleared)",
+	name: "back", summary: "come back from away (online; the away message is kept for next time)",
 	setup: func(*flag.FlagSet) runFunc {
 		return func(ctx context.Context, cl *cli, args []string) error {
 			if err := nargs(args, 0, 0); err != nil {
 				return err
 			}
-			return cl.setPresence(ctx, pb.PresenceState_PRESENCE_STATE_ONLINE, "")
+			return cl.setPresence(ctx, &pb.SetPresenceRequest{State: pb.PresenceState_PRESENCE_STATE_ONLINE})
 		}
 	},
 }
 
-func (cl *cli) setPresence(ctx context.Context, state pb.PresenceState, msg string) error {
-	p, err := unary(ctx, cl, rpcSetPresence, &pb.SetPresenceRequest{State: state, AwayMessage: msg})
+func (cl *cli) setPresence(ctx context.Context, req *pb.SetPresenceRequest) error {
+	p, err := unary(ctx, cl, rpcSetPresence, req)
 	if err != nil {
 		return err
 	}
@@ -506,15 +527,49 @@ func (cl *cli) setPresence(ctx context.Context, state pb.PresenceState, msg stri
 
 // ---- shutdown
 
+// defaultShutdownWait bounds shutdown --wait: the daemon's own grace period
+// for calls in flight, the sign-off and closing the store take a few seconds.
+const defaultShutdownWait = 30 * time.Second
+
+// shutdownPoll is how often shutdown --wait looks at the lock.
+const shutdownPoll = 50 * time.Millisecond
+
 var cmdShutdown = &command{
-	name: "shutdown", summary: "stop the daemon gracefully",
-	setup: func(*flag.FlagSet) runFunc {
+	name: "shutdown", synopsis: "[--wait [--wait-timeout DUR]]", summary: "stop the daemon gracefully",
+	help: `The daemon answers at once and then stops: buddies are told we signed
+off, the socket is removed and the data directory is released. With --wait,
+shutdown returns only once that is done (the data directory's lock is
+free), so openaimd can be started again right away; it exits 1 if the
+daemon is still stopping after --wait-timeout.
+`,
+	setup: func(fs *flag.FlagSet) runFunc {
+		wait := fs.Bool("wait", false, "wait until the daemon has stopped and released its data directory")
+		waitTimeout := fs.Duration("wait-timeout", defaultShutdownWait, "with --wait: how long to wait for the daemon to stop")
 		return func(ctx context.Context, cl *cli, args []string) error {
 			if err := nargs(args, 0, 0); err != nil {
 				return err
 			}
+			var lock string
+			if *wait {
+				// The daemon's own data dir: --socket may point anywhere.
+				st, err := unary(ctx, cl, rpcGetStatus, &pb.GetStatusRequest{})
+				if err != nil {
+					return err
+				}
+				lock = daemon.PathsFor(st.GetDataDir()).Lock
+			}
 			if _, err := unary(ctx, cl, rpcShutdown, &pb.ShutdownRequest{}); err != nil {
 				return err
+			}
+			if *wait {
+				if err := waitUnlocked(ctx, lock, *waitTimeout); err != nil {
+					return err
+				}
+				if cl.g.json {
+					return cl.emit(map[string]any{"shutting_down": true, "stopped": true})
+				}
+				fmt.Fprintln(cl.e.stdout, "openaimd has stopped.")
+				return nil
 			}
 			if cl.g.json {
 				return cl.emit(map[string]any{"shutting_down": true})
@@ -523,6 +578,40 @@ var cmdShutdown = &command{
 			return nil
 		}
 	},
+}
+
+// waitUnlocked polls the data directory's lock until no process holds it:
+// the daemon has closed its store and network and is gone.
+func waitUnlocked(ctx context.Context, lock string, timeout time.Duration) error {
+	var deadline <-chan time.Time
+	if timeout > 0 {
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		deadline = t.C
+	}
+	tick := time.NewTicker(shutdownPoll)
+	defer tick.Stop()
+	for {
+		held, pid, err := daemon.LockHeld(lock)
+		if err != nil {
+			return err
+		}
+		if !held {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return &cliError{code: exitError, kind: "canceled", msg: "canceled while openaimd was stopping"}
+		case <-deadline:
+			who := "openaimd"
+			if pid != 0 {
+				who = fmt.Sprintf("openaimd (pid %d)", pid)
+			}
+			return &cliError{code: exitError, kind: "timeout",
+				msg: fmt.Sprintf("%s is still stopping after %v", who, timeout), hint: "raise --wait-timeout"}
+		case <-tick.C:
+		}
+	}
 }
 
 // ---- version

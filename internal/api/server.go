@@ -193,10 +193,12 @@ func (s *server) SetBuddyLabels(ctx context.Context, req *pb.SetBuddyLabelsReque
 }
 
 func (s *server) RemoveBuddy(ctx context.Context, req *pb.RemoveBuddyRequest) (*pb.RemoveBuddyResponse, error) {
-	if _, err := s.n.RemoveBuddy(ctx, req.GetBuddy()); err != nil {
+	b, err := s.n.RemoveBuddy(ctx, req.GetBuddy())
+	if err != nil {
 		return nil, s.rpcError("RemoveBuddy", err)
 	}
-	return &pb.RemoveBuddyResponse{}, nil
+	// Its handle check state and details went with it.
+	return &pb.RemoveBuddyResponse{Buddy: s.buddyPB(b, nil, nil)}, nil
 }
 
 func (s *server) SetBuddyVerified(ctx context.Context, req *pb.SetBuddyVerifiedRequest) (*pb.Buddy, error) {
@@ -249,7 +251,8 @@ func (s *server) SetPresence(ctx context.Context, req *pb.SetPresenceRequest) (*
 	if !ok {
 		return nil, status.Errorf(codes.InvalidArgument, "presence state %v", req.GetState())
 	}
-	p, err := s.n.SetPresence(ctx, st, req.GetAwayMessage())
+	p, err := s.n.SetPresenceWith(ctx, daemon.PresenceOptions{State: st, Away: req.GetAwayMessage(),
+		UseSavedAway: req.GetUseSavedAwayMessage()})
 	if err != nil {
 		return nil, s.rpcError("SetPresence", err)
 	}

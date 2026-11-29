@@ -241,6 +241,20 @@ func TestEveryRPC(t *testing.T) {
 	wantCode(t, err, codes.InvalidArgument)
 	_, err = c.SetPresence(ctx, &pb.SetPresenceRequest{State: pb.PresenceState_PRESENCE_STATE_AWAY, AwayMessage: "\x1b]0;pwned\a"})
 	wantCode(t, err, codes.InvalidArgument)
+	// Coming back keeps the away message saved, and going away again can
+	// reuse it; away without use_saved_away_message has no message.
+	p, err = c.SetPresence(ctx, &pb.SetPresenceRequest{State: pb.PresenceState_PRESENCE_STATE_ONLINE})
+	if err != nil || p.GetAwayMessage() != "" || p.GetSavedAwayMessage() != "at class. %n, IM me later" {
+		t.Fatalf("back: %v %v", p, err)
+	}
+	p, err = c.SetPresence(ctx, &pb.SetPresenceRequest{State: pb.PresenceState_PRESENCE_STATE_AWAY})
+	if err != nil || p.GetAwayMessage() != "" || p.GetSavedAwayMessage() != "at class. %n, IM me later" {
+		t.Fatalf("away without a message: %v %v", p, err)
+	}
+	p, err = c.SetPresence(ctx, &pb.SetPresenceRequest{State: pb.PresenceState_PRESENCE_STATE_AWAY, UseSavedAwayMessage: true})
+	if err != nil || p.GetAwayMessage() != "at class. %n, IM me later" {
+		t.Fatalf("away with the saved message: %v %v", p, err)
+	}
 
 	st, err = c.GetStatus(ctx, &pb.GetStatusRequest{})
 	if err != nil {
@@ -273,9 +287,13 @@ func TestEveryRPC(t *testing.T) {
 	_, err = c.ExportBackup(ctx, &pb.ExportBackupRequest{})
 	wantCode(t, err, codes.InvalidArgument)
 
-	// RemoveBuddy takes its history with it.
-	if _, err := c.RemoveBuddy(ctx, &pb.RemoveBuddyRequest{Buddy: "Bob"}); err != nil {
+	// RemoveBuddy takes its history with it, and returns the buddy.
+	rm, err := c.RemoveBuddy(ctx, &pb.RemoveBuddyRequest{Buddy: "Bob"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if rm.GetBuddy().GetIdentityKey() != bob.Public().String() || rm.GetBuddy().GetDisplayName() != "Bob" {
+		t.Fatalf("removed %v", rm.GetBuddy())
 	}
 	_, err = c.RemoveBuddy(ctx, &pb.RemoveBuddyRequest{Buddy: "Bob"})
 	wantCode(t, err, codes.NotFound)
@@ -446,7 +464,8 @@ func TestRestartKeepsState(t *testing.T) {
 	if st.GetIdentityKey() != me.Public().String() || st.GetBuddies().GetTotal() != 1 || st.GetQueuedMessages() != 1 {
 		t.Fatalf("status after restart %v", st)
 	}
-	if st.GetPresence().GetState() != pb.PresenceState_PRESENCE_STATE_AWAY || st.GetPresence().GetAwayMessage() != "gone fishing" {
+	if st.GetPresence().GetState() != pb.PresenceState_PRESENCE_STATE_AWAY || st.GetPresence().GetAwayMessage() != "gone fishing" ||
+		st.GetPresence().GetSavedAwayMessage() != "gone fishing" {
 		t.Fatalf("presence after restart %v", st.GetPresence())
 	}
 	list, err := c.ListBuddies(ctx, &pb.ListBuddiesRequest{})

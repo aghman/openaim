@@ -56,10 +56,12 @@ bin/openaim send Bob "you going friday?"             # prints the msg_id
 echo "from a script" | bin/openaim send Bob -        # text from stdin
 bin/openaim history Bob --limit 20
 bin/openaim away "at class. %n, IM me later"; bin/openaim back
+bin/openaim away                                     # away again with the saved message (back keeps it); --none: no message
 bin/openaim watch --json                             # one event per line until the daemon stops
 bin/openaim watch --json --until message_updated --count 1 --timeout 30s  # wait for one event: exit 0, or 1 on timeout
 bin/openaim backup export --out ~/oa-backup          # encrypted, mode 0600; --show-phrase, --force
 bin/openaim remove Bob; bin/openaim shutdown; bin/openaim version
+bin/openaim shutdown --wait && bin/openaimd run      # --wait returns once the daemon has released the data dir
 ```
 
 `--json` prints one JSON object per result (the API's messages in proto3 JSON with `.proto` field names);

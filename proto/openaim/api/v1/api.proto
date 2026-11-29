@@ -90,7 +90,8 @@ service Daemon {
   // Removes a buddy with its queued messages and history. Removing an
   // ACCEPTED buddy rotates our presence key (design §5.4): every remaining
   // ACCEPTED buddy is sent the new one in a BUDDY_ACCEPT, retried until
-  // acked; the removed buddy is sent nothing.
+  // acked; the removed buddy is sent nothing. The reply has the buddy as it
+  // was.
   rpc RemoveBuddy(RemoveBuddyRequest) returns (RemoveBuddyResponse);
 
   // Records that the user checked (or un-checked) the buddy's safety number.
@@ -112,7 +113,10 @@ service Daemon {
   rpc History(HistoryRequest) returns (HistoryResponse);
 
   // Sets our presence and away message (`openaim away`). It persists across
-  // daemon restarts, and buddies with a session up are told at once.
+  // daemon restarts, and buddies with a session up are told at once. The
+  // last away message set is also saved apart from the current state, as
+  // AIM did: coming back keeps it, and going away again with
+  // use_saved_away_message reuses it.
   rpc SetPresence(SetPresenceRequest) returns (Presence);
 
   // Reports the user's last activity (keystrokes, mouse, a sent IM) from a
@@ -133,7 +137,14 @@ service Daemon {
   // (the daemon never keeps the recovery seed; see ExportBackupRequest).
   rpc ExportBackup(ExportBackupRequest) returns (ExportBackupResponse);
 
-  // Stops the daemon gracefully. It replies first, then stops.
+  // Stops the daemon gracefully. It replies first, then stops: event streams
+  // end, in-flight calls finish (for a few seconds at most), buddies are told
+  // we signed off, the socket is removed, and last the data directory's lock
+  // (openaimd.pid, an OS file lock) is released. A client that must wait
+  // for the daemon to be gone, to restart it on the same data directory,
+  // polls that lock (`openaim shutdown --wait`); waiting inside this call
+  // can't work, since stopping waits for calls in flight, this one
+  // included.
   rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
 
   // The daemon's local metrics (design §9, docs/metrics.md): counters,
@@ -397,7 +408,9 @@ message RemoveBuddyRequest {
   string buddy = 1; // BuddySelector
 }
 
-message RemoveBuddyResponse {}
+message RemoveBuddyResponse {
+  Buddy buddy = 1; // the buddy as it was
+}
 
 message SetBuddyVerifiedRequest {
   string buddy = 1; // BuddySelector
@@ -505,11 +518,20 @@ message Presence {
   uint32 idle_minutes = 4;
   // Buddies only: a session with them is up right now.
   bool connected = 5;
+  // Ours only: the away message last set with SetPresence, kept while we
+  // are back (online) so going away again can reuse it. Empty if none was
+  // ever set.
+  string saved_away_message = 6;
 }
 
 message SetPresenceRequest {
   PresenceState state = 1; // UNSPECIFIED is rejected
   string away_message = 2;
+  // With state AWAY and no away_message: use the saved away message (see
+  // Presence.saved_away_message), as `openaim away` without text does.
+  // Ignored otherwise. Without it, AWAY with no away_message is away with
+  // no message, and the saved one is kept.
+  bool use_saved_away_message = 3;
 }
 
 message ActivityRequest {

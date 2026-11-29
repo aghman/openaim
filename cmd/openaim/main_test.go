@@ -356,25 +356,32 @@ func TestMessaging(t *testing.T) {
 	if r := x.ok("status"); !strings.Contains(r.stdout, `away: "at class.`) {
 		t.Fatalf("status after away:\n%s", r.stdout)
 	}
-	m = jsonObj(t, x.ok("--json", "away").stdout)
-	if m["state"] != "PRESENCE_STATE_AWAY" || m["away_message"] != "" {
-		t.Fatalf("away json %v", m)
+	m = jsonObj(t, x.ok("--json", "away", "--none").stdout)
+	if m["state"] != "PRESENCE_STATE_AWAY" || m["away_message"] != "" || m["saved_away_message"] != "at class. %n, IM me later" {
+		t.Fatalf("away --none json %v", m)
 	}
+	x.code(exitUsage, "away", "--none", "text")
 	if r := x.ok("back"); r.stdout != "Presence: online\n" {
 		t.Fatalf("back: %q", r.stdout)
 	}
 	m = jsonObj(t, x.ok("back", "--json").stdout)
-	if m["state"] != "PRESENCE_STATE_ONLINE" {
+	if m["state"] != "PRESENCE_STATE_ONLINE" || m["saved_away_message"] != "at class. %n, IM me later" {
 		t.Fatalf("back json %v", m)
 	}
+	// Away without text reuses the saved message, as AIM did.
+	if r := x.ok("away"); !strings.Contains(r.stdout, `away: "at class. %n, IM me later"`) {
+		t.Fatalf("away reusing the saved message: %q", r.stdout)
+	}
+	x.ok("back")
 
 	// remove.
-	if r := x.ok("remove", "bob"); r.stdout != "Removed bob.\n" {
+	if r := x.ok("remove", "bob"); r.stdout != "Removed Bob ("+bob.Public().KeyID()+").\n" {
 		t.Fatalf("remove: %q", r.stdout)
 	}
 	x.code(exitNotFound, "remove", "bob")
 	x.ok("add", bob.Public().String())
-	if m := jsonObj(t, x.ok("--json", "remove", bob.Public().KeyID()).stdout); m["removed"] != bob.Public().KeyID() {
+	if m := jsonObj(t, x.ok("--json", "remove", bob.Public().KeyID()).stdout); m["removed"] != bob.Public().KeyID() ||
+		m["buddy"].(map[string]any)["identity_key"] != bob.Public().String() {
 		t.Fatalf("remove json %v", m)
 	}
 	m = jsonObj(t, x.code(exitNotFound, "--json", "remove", "bob").stderr)
@@ -787,6 +794,47 @@ func TestShutdownHuman(t *testing.T) {
 		t.Fatalf("shutdown: %q", r.stdout)
 	}
 	<-x.d.Done()
+}
+
+func TestShutdownWait(t *testing.T) {
+	t.Parallel()
+	x := newH(t)
+	// Through --socket alone: the data dir comes from the daemon.
+	r := runOpts(context.Background(), opts{}, "--socket", x.d.SocketPath(), "shutdown", "--wait")
+	if r.code != 0 || r.stdout != "openaimd has stopped.\n" {
+		t.Fatalf("shutdown --wait: %+v", r)
+	}
+	// It returned only after the lock was released: the data dir can be
+	// opened again at once.
+	if held, _, err := daemon.LockHeld(daemon.PathsFor(x.dir).Lock); held || err != nil {
+		t.Fatalf("lock after shutdown --wait: %v %v", held, err)
+	}
+	select {
+	case <-x.d.Done():
+	default:
+		t.Fatal("daemon not done after shutdown --wait")
+	}
+	d := startDaemon(t, x.dir)
+	x.d = d
+	if m := jsonObj(t, x.ok("--json", "shutdown", "--wait").stdout); m["stopped"] != true {
+		t.Fatalf("shutdown --wait json %v", m)
+	}
+	x.code(exitNotRunning, "shutdown", "--wait")
+}
+
+func TestWaitUnlockedTimesOut(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), daemon.LockFile)
+	l, err := daemon.AcquireLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+	err = waitUnlocked(context.Background(), path, 120*time.Millisecond)
+	var ce *cliError
+	if !errors.As(err, &ce) || ce.kind != "timeout" || !strings.Contains(ce.msg, "still stopping") {
+		t.Fatalf("waitUnlocked: %v", err)
+	}
 }
 
 func TestCleaning(t *testing.T) {

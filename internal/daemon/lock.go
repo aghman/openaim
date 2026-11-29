@@ -60,6 +60,30 @@ func (l *Lock) Release() error {
 	return err
 }
 
+// LockHeld reports whether a process holds the lock at path: an openaimd
+// is running on that data directory, or still stopping. A missing file is
+// not held. It probes with a lock taken and dropped at once, never writing
+// the file, so a daemon starting in that instant may fail with ErrLocked
+// and should simply be retried. pid is the holder's, when the pidfile
+// names one.
+func LockHeld(path string) (held bool, pid int, err error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, 0, nil
+	} else if err != nil {
+		return false, 0, fmt.Errorf("daemon: lock: %w", err)
+	}
+	defer f.Close()
+	if err := lockFile(f); err != nil {
+		if errors.Is(err, errWouldBlock) {
+			return true, readPid(path), nil
+		}
+		return false, 0, fmt.Errorf("daemon: lock: %w", err)
+	}
+	unlockFile(f)
+	return false, 0, nil
+}
+
 func readPid(path string) int {
 	b, err := os.ReadFile(path)
 	if err != nil {
