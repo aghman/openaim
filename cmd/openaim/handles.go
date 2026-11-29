@@ -24,7 +24,9 @@ var cmdAdd = &command{
 	help: `Takes the base32 identity key, a whole invite link
 (openaim:add/<key>?h=...&c=...; quote it in the shell), or a handle such
 as alice.example.com or @alice.example.com (anything with a dot or a
-leading @ is taken for a handle). A handle is verified over DNS-over-HTTPS
+leading @ is taken for a handle). A bare name such as skaterdude99 is the
+handle under the daemon's registry (openaimd run --registry), here
+skaterdude99.<registry>. A handle is verified over DNS-over-HTTPS
 first and the key it proves is pinned; if it doesn't verify, nothing is
 added (exit 1). --handle names the handle explicitly: alone it is the same
 as a handle argument; with a key or link the buddy is added either way,
@@ -50,7 +52,7 @@ accepts their request. Exits 5 if the buddy is already on the list.
 			case len(args) == 0:
 			case isInviteLink(args[0]):
 				req.InviteLink = args[0]
-			case looksLikeHandle(args[0]):
+			case looksLikeHandle(args[0]) || isBareLabel(args[0]):
 				if *handle != "" {
 					return usageErrorf("two handles given (%q and --handle)", args[0])
 				}
@@ -88,6 +90,26 @@ accepts their request. Exits 5 if the buddy is already on the list.
 func looksLikeHandle(s string) bool {
 	s = strings.TrimSpace(s)
 	return strings.HasPrefix(s, "@") || strings.Contains(s, ".")
+}
+
+// isBareLabel says whether an add argument is one DNS label, such as
+// "skaterdude99", that the daemon expands under its registry. Identity
+// keys are 52 base32 characters, so anything of that shape is left to be
+// parsed (and reported) as a key.
+func isBareLabel(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	if _, err := identity.ParsePublicKeyString(s); err == nil || len(s) == 52 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- check-handle

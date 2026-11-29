@@ -138,6 +138,23 @@ func TestAddByHandleAndCheckHandle(t *testing.T) {
 		m["display_name"] != "Carol" || m["short_handle"] != "carol" {
 		t.Fatalf("add --handle json %v", m)
 	}
+	// A bare name is the handle under the registry.
+	frank := peer(t, 6)
+	z.set("skaterdude99.example.com", frank)
+	r = x.ok("add", "skaterdude99")
+	if !strings.Contains(r.stdout, "Added skaterdude99 ("+frank.Public().KeyID()+")") ||
+		!strings.Contains(r.stdout, "Handle skaterdude99.example.com verified") {
+		t.Fatalf("add bare name: %q", r.stdout)
+	}
+	m = jsonObj(t, x.code(exitError, "--json", "add", "nobody99").stderr)
+	if m["code"] != "failed_precondition" || m["reason"] != api.ReasonHandleUnverified ||
+		!strings.Contains(m["error"].(string), "nobody99.example.com") {
+		t.Fatalf("add unknown bare name json %v", m)
+	}
+	if m := jsonObj(t, x.ok("--json", "status").stdout); m["handle_registry"] != "example.com" {
+		t.Fatalf("status registry %v", m)
+	}
+	x.ok("remove", "skaterdude99")
 	// Outside the registry the handle shows in full.
 	if r := x.ok("add", "erin.example.org"); !strings.Contains(r.stdout, "Added erin.example.org (") {
 		t.Fatalf("add erin: %q", r.stdout)
@@ -174,7 +191,7 @@ func TestAddByHandleAndCheckHandle(t *testing.T) {
 		t.Fatalf("unreachable add: %q", r.stderr)
 	}
 	m = jsonObj(t, x.code(exitError, "--json", "add", "carol.example.com").stderr)
-	if m["code"] != "unavailable" {
+	if m["code"] != "unavailable" || m["reason"] != api.ReasonHandleLookupUnavailable {
 		t.Fatalf("unreachable add json %v", m)
 	}
 	z.setDown(false)
@@ -247,6 +264,9 @@ func TestAddByHandleAndCheckHandle(t *testing.T) {
 	if r := x.ok("status"); !strings.Contains(r.stdout, "⚠ 2 buddy handle(s) moved or unverified") {
 		t.Fatalf("status:\n%s", r.stdout)
 	}
+	if m := jsonObj(t, x.ok("--json", "status").stdout); m["handle_warnings"] != float64(2) {
+		t.Fatalf("status json warnings %v", m)
+	}
 	// Fixed: the warnings go.
 	z.set("bob.example.com", bob)
 	x.ok("check-handle", "bob")
@@ -267,6 +287,18 @@ func TestLooksLikeHandle(t *testing.T) {
 	} {
 		if got := looksLikeHandle(s); got != want {
 			t.Errorf("looksLikeHandle(%q) = %v", s, got)
+		}
+	}
+}
+
+func TestIsBareLabel(t *testing.T) {
+	for s, want := range map[string]bool{
+		"skaterdude99": true, "SkaterDude99": true, "a-b": true, " bob ": true,
+		"": false, "-bob": false, "bob-": false, "a_b": false, "~k3f9": false, "bob.example.com": false,
+		"abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst": false, // key-shaped
+	} {
+		if got := isBareLabel(s); got != want {
+			t.Errorf("isBareLabel(%q) = %v", s, got)
 		}
 	}
 }

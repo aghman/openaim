@@ -8,6 +8,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/aghman/openaim/internal/api"
 )
 
 // cliError is a failure with its exit code and a stable kind for --json.
@@ -16,6 +18,8 @@ type cliError struct {
 	kind string // e.g. "not_found"; the "code" field of a JSON error
 	msg  string
 	hint string // a second line for humans, or ""
+	// reason is the daemon's ErrorInfo reason (api.Reason*), or "".
+	reason string
 }
 
 func (e *cliError) Error() string { return e.msg }
@@ -49,6 +53,9 @@ func (cl *cli) fail(err error) int {
 	}
 	if cl.g.json {
 		obj := map[string]any{"error": ce.msg, "code": ce.kind, "exit_code": ce.code}
+		if ce.reason != "" {
+			obj["reason"] = ce.reason
+		}
 		if b, err := marshalJSON(obj); err == nil {
 			cl.e.stderr.Write(b)
 			return ce.code
@@ -61,7 +68,9 @@ func (cl *cli) fail(err error) int {
 	return ce.code
 }
 
-// rpcErr turns a gRPC error into a cliError with the right exit code.
+// rpcErr turns a gRPC error into a cliError with the right exit code. It
+// goes by the code and the daemon's ErrorInfo reason (api.ErrorReason),
+// never by the message text.
 func (cl *cli) rpcErr(err error) error {
 	if err == nil {
 		return nil
@@ -73,16 +82,30 @@ func (cl *cli) rpcErr(err error) error {
 	if !ok {
 		return err
 	}
-	msg := strings.TrimPrefix(st.Message(), "daemon: ")
-	switch st.Code() {
+	reason := api.ErrorReason(err)
+	ce := cl.statusErr(st.Code(), reason, st.Message())
+	ce.reason = reason
+	return ce
+}
+
+func (cl *cli) statusErr(code codes.Code, reason, msg string) *cliError {
+	// A daemon from before the "daemon: " prefix was dropped.
+	msg = strings.TrimPrefix(msg, "daemon: ")
+	switch reason {
+	case api.ReasonHandleLookupUnavailable:
+		return &cliError{code: exitError, kind: "unavailable", msg: msg, hint: "try again later"}
+	case api.ReasonDaemonShuttingDown:
+		return &cliError{code: exitNotRunning, kind: "shutting_down", msg: "openaimd is shutting down"}
+	}
+	switch code {
 	case codes.Unavailable:
-		// The daemon's own UNAVAILABLE (a handle lookup that couldn't be
-		// done) carries its "daemon: " error text; gRPC's own, when the
-		// socket doesn't answer, doesn't.
-		if strings.HasPrefix(st.Message(), "daemon: ") {
-			return &cliError{code: exitError, kind: "unavailable", msg: msg, hint: "try again later"}
+		if reason != "" {
+			return &cliError{code: exitError, kind: "unavailable", msg: msg}
 		}
-		return cl.notRunning(fmt.Sprintf("nothing answers on %s", cl.sock))
+		// gRPC's own: nothing answers on the socket.
+		var nr *cliError
+		errors.As(cl.notRunning(fmt.Sprintf("nothing answers on %s", cl.sock)), &nr)
+		return nr
 	case codes.NotFound:
 		return &cliError{code: exitNotFound, kind: "not_found", msg: msg, hint: `list buddies with "openaim buddies"`}
 	case codes.AlreadyExists:
@@ -97,5 +120,5 @@ func (cl *cli) rpcErr(err error) error {
 	case codes.Canceled:
 		return &cliError{code: exitError, kind: "canceled", msg: "canceled"}
 	}
-	return &cliError{code: exitError, kind: strings.ToLower(st.Code().String()), msg: msg}
+	return &cliError{code: exitError, kind: strings.ToLower(code.String()), msg: msg}
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -26,34 +27,6 @@ type server struct {
 	n   *daemon.Node
 	d   *Daemon
 	log *slog.Logger
-}
-
-// rpcError maps daemon errors to gRPC status codes.
-func (s *server) rpcError(method string, err error) error {
-	if err == nil {
-		return nil
-	}
-	if _, ok := status.FromError(err); ok {
-		return err
-	}
-	switch {
-	case errors.Is(err, daemon.ErrInvalid), errors.Is(err, daemon.ErrAmbiguous):
-		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, daemon.ErrUnknownBuddy):
-		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, daemon.ErrDuplicate):
-		return status.Error(codes.AlreadyExists, err.Error())
-	case errors.Is(err, daemon.ErrBlocked), errors.Is(err, daemon.ErrNoHandle), errors.Is(err, daemon.ErrHandleUnverified),
-		errors.Is(err, daemon.ErrBackupMismatch), errors.Is(err, daemon.ErrNotPending), errors.Is(err, daemon.ErrOffline),
-		errors.Is(err, daemon.ErrNotBlocked):
-		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, daemon.ErrHandleUnreachable):
-		return status.Error(codes.Unavailable, err.Error())
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return status.FromContextError(err).Err()
-	}
-	s.log.Error("rpc failed", "method", method, "err", err)
-	return status.Error(codes.Internal, err.Error())
 }
 
 func (s *server) GetStatus(ctx context.Context, _ *pb.GetStatusRequest) (*pb.Status, error) {
@@ -83,6 +56,8 @@ func (s *server) GetStatus(ctx context.Context, _ *pb.GetStatusRequest) (*pb.Sta
 		QueuedMessages: uint32(st.QueuedMessages),
 		DataDir:        s.n.Paths().Dir,
 		Network:        networkPB(s.n.Network()),
+		HandleRegistry: s.n.Registry(),
+		HandleWarnings: uint32(st.HandleWarnings),
 	}, nil
 }
 
@@ -132,7 +107,7 @@ func (s *server) AddBuddy(ctx context.Context, req *pb.AddBuddyRequest) (*pb.Bud
 	}
 	out := s.buddyPB(a.Buddy, a.Check, det)
 	if a.HandleDropped != nil {
-		out.HandleError = a.HandleDropped.Error()
+		out.HandleError = errText(a.HandleDropped)
 	}
 	return out, nil
 }
@@ -249,7 +224,7 @@ func (s *server) History(ctx context.Context, req *pb.HistoryRequest) (*pb.Histo
 func (s *server) SetPresence(ctx context.Context, req *pb.SetPresenceRequest) (*pb.Presence, error) {
 	st, ok := presenceFromPB[req.GetState()]
 	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument, "presence state %v", req.GetState())
+		return nil, apiError(codes.InvalidArgument, ReasonInvalidArgument, fmt.Sprintf("presence state %v", req.GetState()))
 	}
 	p, err := s.n.SetPresenceWith(ctx, daemon.PresenceOptions{State: st, Away: req.GetAwayMessage(),
 		UseSavedAway: req.GetUseSavedAwayMessage()})
@@ -263,7 +238,7 @@ func (s *server) Activity(_ context.Context, req *pb.ActivityRequest) (*pb.Activ
 	at := s.n.Now()
 	if req.GetAt() != nil {
 		if err := req.GetAt().CheckValid(); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "at: %v", err)
+			return nil, apiError(codes.InvalidArgument, ReasonInvalidArgument, fmt.Sprintf("at: %v", err))
 		}
 		at = req.GetAt().AsTime()
 	}
@@ -286,9 +261,9 @@ func (s *server) SubscribeEvents(_ *pb.SubscribeEventsRequest, stream grpc.Serve
 			if !ok {
 				switch err := sub.Err(); {
 				case errors.Is(err, daemon.ErrLagged):
-					return status.Error(codes.ResourceExhausted, "event subscriber fell behind; resubscribe and reload state")
+					return errLagged
 				case errors.Is(err, daemon.ErrClosed):
-					return status.Error(codes.Unavailable, "daemon is shutting down")
+					return errShuttingDown
 				default:
 					return nil
 				}
@@ -299,7 +274,7 @@ func (s *server) SubscribeEvents(_ *pb.SubscribeEventsRequest, stream grpc.Serve
 				}
 			}
 		case <-s.d.stopping:
-			return status.Error(codes.Unavailable, "daemon is shutting down")
+			return errShuttingDown
 		case <-stream.Context().Done():
 			return status.FromContextError(stream.Context().Err()).Err()
 		}

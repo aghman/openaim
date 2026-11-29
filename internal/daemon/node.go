@@ -345,6 +345,9 @@ type Status struct {
 	TotalBuddies   int
 	QueuedMessages int
 	Presence       Presence
+	// HandleWarnings counts buddies whose handle status is moved or
+	// unverified.
+	HandleWarnings int
 }
 
 // Status reports counts and our presence.
@@ -354,8 +357,15 @@ func (n *Node) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return s, err
 	}
+	checks, err := n.store.HandleChecks(ctx)
+	if err != nil {
+		return s, err
+	}
 	for _, b := range buddies {
 		s.Buddies[b.State]++
+		if c, ok := checks[b.ID]; ok && b.Handle != "" && (c.Status == store.HandleMoved || c.Status == store.HandleUnverified) {
+			s.HandleWarnings++
+		}
 	}
 	s.TotalBuddies = len(buddies)
 	s.QueuedMessages, err = n.store.CountOutgoing(ctx, store.Queued)

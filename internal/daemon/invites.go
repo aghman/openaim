@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/aghman/openaim/internal/handle"
 	"github.com/aghman/openaim/internal/invite"
 )
 
@@ -33,9 +32,9 @@ type CreatedInvite struct {
 func (n *Node) CreateInvite(o InviteOptions) (CreatedInvite, error) {
 	in := invite.Invite{Key: n.Identity()}
 	if strings.TrimSpace(o.Handle) != "" {
-		h, err := handle.Normalize(o.Handle)
+		h, err := n.NormalizeHandle(o.Handle)
 		if err != nil {
-			return CreatedInvite{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+			return CreatedInvite{}, err
 		}
 		in.Handle = h
 	}

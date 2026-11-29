@@ -429,6 +429,9 @@ func TestEvents(t *testing.T) {
 	}
 	_, err = s.Recv()
 	wantCode(t, err, codes.Unavailable)
+	if r := ErrorReason(err); r != ReasonDaemonShuttingDown {
+		t.Fatalf("stream end reason %q", r)
+	}
 	select {
 	case <-d.Done():
 	case <-time.After(5 * time.Second):

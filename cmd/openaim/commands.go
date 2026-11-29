@@ -101,20 +101,8 @@ latency, relay resets, handle warnings ("openaim metrics" has them all).
 			t.row(label("Presence"), cell{text: presenceText(st.GetPresence())})
 			bc := st.GetBuddies()
 			t.row(label("Buddies"), cell{text: fmt.Sprint(bc.GetTotal())})
-			if bc.GetTotal() > 0 {
-				list, err := unary(ctx, cl, rpcListBuddies, &pb.ListBuddiesRequest{})
-				if err != nil {
-					return err
-				}
-				warned := 0
-				for _, b := range list.GetBuddies() {
-					if handleWarning(b) != "" {
-						warned++
-					}
-				}
-				if warned > 0 {
-					t.row(label("Warnings"), cell{text: fmt.Sprintf("⚠ %d buddy handle(s) moved or unverified (openaim buddies)", warned), color: yellow})
-				}
+			if w := st.GetHandleWarnings(); w > 0 {
+				t.row(label("Warnings"), cell{text: fmt.Sprintf("⚠ %d buddy handle(s) moved or unverified (openaim buddies)", w), color: yellow})
 			}
 			t.row(label("Queued"), cell{text: fmt.Sprintf("%d message(s)", st.GetQueuedMessages())})
 			t.row(label("Network"), networkSummary(st.GetNetwork()))
@@ -126,6 +114,11 @@ latency, relay resets, handle warnings ("openaim metrics" has them all).
 					rk = clean(st.GetRecoveryKey())
 				}
 				t.row(label("Recovery"), cell{text: rk})
+				reg := "none (openaimd run --registry)"
+				if st.GetHandleRegistry() != "" {
+					reg = clean(st.GetHandleRegistry())
+				}
+				t.row(label("Registry"), cell{text: reg})
 				t.row(label("Since"), cell{text: fmtTime(st.GetPresence().GetSince())})
 				t.row(label("Version"), cell{text: clean(st.GetVersion())})
 				t.row(label("Data dir"), cell{text: clean(st.GetDataDir())})

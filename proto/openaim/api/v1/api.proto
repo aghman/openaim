@@ -20,6 +20,20 @@
 //   - Errors use standard gRPC codes: INVALID_ARGUMENT for bad input,
 //     NOT_FOUND for an unknown buddy, ALREADY_EXISTS for a duplicate buddy,
 //     FAILED_PRECONDITION when the buddy's state forbids the call.
+//     Every error the daemon itself returns also carries a
+//     google.rpc.ErrorInfo detail with domain "openaim.api.v1" and a stable
+//     reason; branch on the reason, never on the message text:
+//       INVALID_ARGUMENT, AMBIGUOUS_BUDDY          (INVALID_ARGUMENT)
+//       BUDDY_NOT_FOUND                            (NOT_FOUND)
+//       BUDDY_EXISTS                               (ALREADY_EXISTS)
+//       BUDDY_BLOCKED, NOT_PENDING, NOT_BLOCKED, NO_HANDLE,
+//       HANDLE_UNVERIFIED, BACKUP_MISMATCH, OFFLINE (FAILED_PRECONDITION)
+//       HANDLE_LOOKUP_UNAVAILABLE                  (UNAVAILABLE; retry later)
+//       DAEMON_SHUTTING_DOWN                       (UNAVAILABLE)
+//       SUBSCRIBER_LAGGED                          (RESOURCE_EXHAUSTED)
+//       INTERNAL                                   (INTERNAL)
+//     An UNAVAILABLE without one comes from gRPC itself: nothing answers on
+//     the socket.
 
 syntax = "proto3";
 
@@ -183,6 +197,14 @@ message Status {
   string recovery_key = 10;
   // The IP transport (design §6.1). Unset when the daemon runs offline.
   NetworkStatus network = 11;
+  // The configured default handle registry (openaimd run --registry), or
+  // empty. Handles one label under it show as just the label
+  // (Buddy.short_handle), and AddBuddy takes a bare label such as
+  // "skaterdude99" as the handle skaterdude99.<registry>.
+  string handle_registry = 12;
+  // Buddies whose handle status is MOVED or UNVERIFIED: the handle no
+  // longer proves the key they were added with.
+  uint32 handle_warnings = 13;
 }
 
 // The IP transport's state, for `openaim status --verbose`.
@@ -329,7 +351,10 @@ message ListBuddiesResponse {
 // Give identity_key, handle, or both:
 //   - identity_key alone adds that key.
 //   - handle alone (e.g. "alice.example.com" or "@Alice.Example.com")
-//     verifies the handle over DoH and pins the key it proves. If it doesn't
+//     verifies the handle over DoH and pins the key it proves. A bare
+//     label ("skaterdude99") means that label under the configured
+//     registry (Status.handle_registry); without one it is
+//     INVALID_ARGUMENT. If it doesn't
 //     verify the call fails: FAILED_PRECONDITION when the handle proves
 //     nothing, UNAVAILABLE when the lookup couldn't be done.
 //   - both adds the key, and keeps the handle only if it verifies and

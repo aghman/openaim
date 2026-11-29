@@ -95,6 +95,27 @@ func (n *Node) setupHandles(cfg Config) error {
 // Registry is the configured default registry domain, or "".
 func (n *Node) Registry() string { return n.registry }
 
+// NormalizeHandle turns user input into a handle (handle.Normalize). A bare
+// label, such as "skaterdude99" or "@SkaterDude99", is the handle one level
+// under the configured registry (spec/handle.md §8), the reverse of
+// ShortHandle; without a registry it is ErrInvalid. Bad syntax is
+// ErrInvalid.
+func (n *Node) NormalizeHandle(s string) (string, error) {
+	t := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "@"), ".")
+	if t != "" && !strings.Contains(t, ".") {
+		if n.registry == "" {
+			return "", fmt.Errorf("%w: %q is a bare name and no handle registry is configured to put it under "+
+				"(openaimd run --registry); give the whole handle, e.g. %s.example.com", ErrInvalid, t, t)
+		}
+		t += "." + n.registry
+	}
+	h, err := handle.Normalize(t)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return h, nil
+}
+
 // ShortHandle is how a handle shows in the buddy list (spec/handle.md §8).
 func (n *Node) ShortHandle(h string) string {
 	if h == "" {
@@ -451,7 +472,7 @@ func (n *Node) AddBuddyWith(ctx context.Context, o AddBuddyOptions) (AddedBuddy,
 			}
 		}
 		if strings.TrimSpace(o.Handle) != "" && in.Handle != "" {
-			if h, err := handle.Normalize(o.Handle); err != nil || h != in.Handle {
+			if h, err := n.NormalizeHandle(o.Handle); err != nil || h != in.Handle {
 				return AddedBuddy{}, fmt.Errorf("%w: the handle and the invite link's handle differ", ErrInvalid)
 			}
 		}
@@ -467,8 +488,8 @@ func (n *Node) AddBuddyWith(ctx context.Context, o AddBuddyOptions) (AddedBuddy,
 	var h string
 	if strings.TrimSpace(o.Handle) != "" {
 		var err error
-		if h, err = handle.Normalize(o.Handle); err != nil {
-			return AddedBuddy{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		if h, err = n.NormalizeHandle(o.Handle); err != nil {
+			return AddedBuddy{}, err
 		}
 	}
 	keyText := strings.TrimSpace(o.Key)

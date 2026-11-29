@@ -47,6 +47,7 @@ bin/openaim invite [--qr] [--handle me.example.com]  # our invite link; --qr dra
 bin/openaim add <identity-key> --petname Bob         # add a buddy (pending until they accept)
 bin/openaim add 'openaim:add/…?h=…&c=…'              # … or by invite link
 bin/openaim add bob.example.com                      # … or by handle (verified first; same as --handle)
+bin/openaim add skaterdude99                         # … a bare name is the handle under `openaimd run --registry`
 bin/openaim accept|decline|block <buddy>             # answer a buddy request
 bin/openaim rename <buddy> Bob [--group Friends]     # your petname and group for a buddy
 bin/openaim check-handle Bob                         # re-check a handle: verified / ⚠ moved / ⚠ unverified / unreachable
@@ -65,7 +66,8 @@ bin/openaim shutdown --wait && bin/openaimd run      # --wait returns once the d
 ```
 
 `--json` prints one JSON object per result (the API's messages in proto3 JSON with `.proto` field names);
-errors then go to stderr as `{"error":…,"code":…,"exit_code":…}`. Exit codes: 0 ok, 1 error, 2 usage,
+errors then go to stderr as `{"error":…,"code":…,"exit_code":…,"reason":…}` (`reason`: the daemon's
+ErrorInfo reason, e.g. `HANDLE_LOOKUP_UNAVAILABLE`, when it gave one). Exit codes: 0 ok, 1 error, 2 usage,
 3 daemon not running, 4 no such buddy, 5 buddy already added. The backup passphrase comes from
 `--passphrase-file`, `$OPENAIM_BACKUP_PASSPHRASE`, or a terminal prompt. `invite --qr` draws black on white
 on a terminal with colors; with `NO_COLOR` or when piped it draws light blocks for light-on-dark terminals.

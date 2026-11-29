@@ -525,6 +525,42 @@ func TestCheckHandleErrors(t *testing.T) {
 	}
 }
 
+func TestNormalizeHandleBareLabel(t *testing.T) {
+	h := newHandleNode(t)
+	for in, want := range map[string]string{
+		"skaterdude99":        "skaterdude99.example.com",
+		" @SkaterDude99 ":     "skaterdude99.example.com",
+		"bob.example.org":     "bob.example.org",
+		"@Alice.Example.COM.": "alice.example.com",
+	} {
+		if got, err := h.NormalizeHandle(in); err != nil || got != want {
+			t.Errorf("NormalizeHandle(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "@", "-bad", "not a handle", "xn--abc"} {
+		if _, err := h.NormalizeHandle(in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("NormalizeHandle(%q): %v, want ErrInvalid", in, err)
+		}
+	}
+	// Adding by a bare name verifies the full handle.
+	bob := peer(t, 2)
+	h.dns.publish("bob.example.com", bob, "")
+	a, err := h.AddBuddyWith(ctx, AddBuddyOptions{Handle: "Bob"})
+	if err != nil || a.Buddy.Key != bob.Public() || a.Buddy.Handle != "bob.example.com" {
+		t.Fatalf("add by bare name: %+v %v", a.Buddy, err)
+	}
+
+	// Without a registry a bare name is refused.
+	dir := tempDir(t)
+	if _, err := Init(ctx, initCfg(dir)); err != nil {
+		t.Fatal(err)
+	}
+	n := open(t, dir)
+	if _, err := n.NormalizeHandle("skaterdude99"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bare name without a registry: %v", err)
+	}
+}
+
 func TestHandleCheckStateSurvivesRestart(t *testing.T) {
 	h := loopNode(t)
 	h.dns.publish(alice, peer(t, 2), "/dns/x.example/tcp/1")
