@@ -84,11 +84,13 @@ func PathsFor(dir string) Paths {
 	}
 }
 
-// prepareDir creates dir (mode 0700) if needed and refuses one that other
+// prepareDir creates dir (owner-only) if needed and refuses one that other
 // users can get into: it holds the keystore and the API socket, and access to
-// the socket is full control of the identity.
+// the socket is full control of the identity. What "owner-only" means is
+// per platform: mode 0700 on Unix (datadir_unix.go), an ACL on Windows
+// (datadir_windows.go).
 func prepareDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := mkdirPrivate(dir); err != nil {
 		return fmt.Errorf("daemon: data dir: %w", err)
 	}
 	fi, err := os.Stat(dir)
@@ -98,11 +100,5 @@ func prepareDir(dir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("daemon: data dir %s is not a directory", dir)
 	}
-	// TODO(windows): check the directory's ACL instead; mode bits mean
-	// little there.
-	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("daemon: data dir %s is accessible by other users (mode %04o); run: chmod 700 %q",
-			dir, fi.Mode().Perm(), dir)
-	}
-	return nil
+	return checkPrivate(dir, fi)
 }
