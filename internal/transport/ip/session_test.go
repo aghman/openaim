@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 	"testing"
@@ -154,7 +155,9 @@ func TestSessionsDirect(t *testing.T) {
 // contiguously, whatever other Sends run at the same time.
 func TestSessionsConcurrentSends(t *testing.T) {
 	a := newSessPeer(t, NodeOptions{}, SessionOptions{FrameRate: -1, ByteRate: -1})
-	b := newSessPeer(t, NodeOptions{}, SessionOptions{FrameRate: -1, ByteRate: -1})
+	// B reads only once everything is sent: 600 frames from one peer, more
+	// than its default share of the queue.
+	b := newSessPeer(t, NodeOptions{}, SessionOptions{FrameRate: -1, ByteRate: -1, PeerQueueShare: -1})
 	const senders, sends, batch = 8, 25, 3
 	var wg sync.WaitGroup
 	errs := make(chan error, senders*sends)
@@ -629,5 +632,243 @@ func TestSessionsCloseFlushes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// drain reads frames until none arrives for quiet, and counts them by peer.
+func (sp *sessPeer) drain(quiet time.Duration) map[peer.ID]int {
+	got := map[peer.ID]int{}
+	for {
+		select {
+		case f := <-sp.s.Inbound():
+			got[f.Peer]++
+		case <-time.After(quiet):
+			return got
+		}
+	}
+}
+
+// TestSessionsQueueFairness: a peer flooding within its rate limit fills
+// only its share of the inbound queue; another peer's frames still get in.
+func TestSessionsQueueFairness(t *testing.T) {
+	b := newSessPeer(t, NodeOptions{}, SessionOptions{QueueLen: 40, PeerQueueShare: 10, FrameRate: -1, ByteRate: -1})
+	flooder, other := rawHost(t, b), rawHost(t, b)
+	var buf bytes.Buffer
+	for i := range 200 {
+		WriteFrame(&buf, []byte{byte(i)})
+	}
+	if _, err := rawStream(t, flooder, b).Write(buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { ps, _ := b.s.Peer(flooder.ID()); return ps.InFrames == 200 })
+	s := rawStream(t, other, b)
+	for i := range 5 {
+		WriteFrame(s, []byte{'o', byte(i)})
+	}
+	waitFor(t, func() bool { ps, _ := b.s.Peer(other.ID()); return ps.InFrames == 5 })
+
+	got := b.drain(300 * time.Millisecond)
+	if got[flooder.ID()] != 10 || got[other.ID()] != 5 {
+		t.Errorf("delivered %d flooder frames and %d of the other peer's, want 10 and 5", got[flooder.ID()], got[other.ID()])
+	}
+	if ps, _ := b.s.Peer(flooder.ID()); ps.QueueDrops != 190 {
+		t.Errorf("flooder %+v", ps)
+	}
+	if ps, _ := b.s.Peer(other.ID()); ps.QueueDrops != 0 {
+		t.Errorf("other peer %+v", ps)
+	}
+	if st := b.s.Stats(); st.QueueDrops != 190 || st.ShareDrops != 190 || st.Queued != 0 {
+		t.Errorf("stats %+v", st)
+	}
+	// The flooder's share is free again.
+	if err := WriteFrame(s, []byte("after")); err != nil {
+		t.Fatal(err)
+	}
+	b.expect(t, []byte("after"))
+}
+
+func TestFairQueue(t *testing.T) {
+	q := newFairQueue(6, 3)
+	f := func(p peer.ID, b byte) InboundFrame { return InboundFrame{Peer: p, Frame: []byte{b}} }
+	for i := range 4 {
+		ok, over := q.push(f("a", byte(i)))
+		if want := i < 3; ok != want || over == want {
+			t.Fatalf("push a%d: ok %v over share %v", i, ok, over)
+		}
+	}
+	for i := range 3 {
+		if ok, _ := q.push(f("b", byte(i))); !ok {
+			t.Fatalf("push b%d refused", i)
+		}
+	}
+	if ok, over := q.push(f("c", 0)); ok || over {
+		t.Fatalf("push into a full queue: ok %v over share %v", ok, over)
+	}
+	var order []string
+	for {
+		fr, ok := q.pop()
+		if !ok {
+			break
+		}
+		order = append(order, fmt.Sprintf("%s%d", string(fr.Peer), fr.Frame[0]))
+		q.done(fr.Peer)
+	}
+	if want := []string{"a0", "b0", "a1", "b1", "a2", "b2"}; !slices.Equal(order, want) {
+		t.Errorf("order %v, want %v", order, want)
+	}
+	if q.len() != 0 || len(q.peers) != 0 {
+		t.Errorf("queue not empty: %d frames, %d peers", q.len(), len(q.peers))
+	}
+	// A popped frame counts until done.
+	q.push(f("a", 0))
+	fr, _ := q.pop()
+	for range 2 {
+		q.push(f("a", 1))
+	}
+	if ok, over := q.push(f("a", 2)); ok || !over {
+		t.Errorf("share ignores the frame being handed over: ok %v over %v", ok, over)
+	}
+	q.done(fr.Peer)
+	if ok, _ := q.push(f("a", 2)); !ok {
+		t.Error("share not released by done")
+	}
+}
+
+// TestSessionsInboundStreamCap: past MaxInboundStreams a new stream evicts
+// the least recently active inbound stream, sparing kept peers.
+func TestSessionsInboundStreamCap(t *testing.T) {
+	b := newSessPeer(t, NodeOptions{}, SessionOptions{MaxInboundStreams: 3, FrameRate: -1, ByteRate: -1})
+	open := func(h host.Host) network.Stream {
+		s := rawStream(t, h, b)
+		WriteFrame(s, []byte("hi"))
+		b.expect(t, []byte("hi")) // registered once its first frame is read
+		return s
+	}
+	var hs []host.Host
+	var ss []network.Stream
+	for range 3 {
+		h := rawHost(t, b)
+		hs = append(hs, h)
+		ss = append(ss, open(h))
+	}
+	// ss[0] is the oldest but was active last.
+	WriteFrame(ss[0], []byte("hi"))
+	b.expect(t, []byte("hi"))
+
+	h4 := rawHost(t, b)
+	s4 := open(h4)
+	streamEnds(t, ss[1])
+	// Its only stream gone, the evicted peer's session is forgotten (and
+	// remembered).
+	waitFor(t, func() bool { _, ok := b.s.Peer(hs[1].ID()); return !ok })
+	if st := b.s.Stats(); st.InboundStreams != 3 || st.GlobalEvictions != 1 || st.StreamsEvicted != 1 || st.RememberedPeers != 1 {
+		t.Errorf("stats %+v", st)
+	}
+
+	// Kept peers' streams go last: ss[2] is now the least recently active,
+	// but B keeps hs[2], so ss[0] goes.
+	hs[2].SetStreamHandler(MsgProtocol, func(s network.Stream) { io.Copy(io.Discard, s) })
+	if err := b.s.Keep(peer.AddrInfo{ID: hs[2].ID(), Addrs: hs[2].Addrs()}); err != nil {
+		t.Fatal(err)
+	}
+	WriteFrame(s4, []byte("hi"))
+	b.expect(t, []byte("hi"))
+	open(rawHost(t, b))
+	streamEnds(t, ss[0])
+	for _, s := range []network.Stream{ss[2], s4} {
+		if err := WriteFrame(s, []byte("still open")); err != nil {
+			t.Fatal(err)
+		}
+		b.expect(t, []byte("still open"))
+	}
+	if st := b.s.Stats(); st.InboundStreams != 3 || st.GlobalEvictions != 2 {
+		t.Errorf("stats %+v", st)
+	}
+}
+
+// TestSessionsPeerMemory: a peer whose session was forgotten and that comes
+// back within PeerMemory resumes its rate limiter and counters.
+func TestSessionsPeerMemory(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		memory   time.Duration
+		resumed  bool
+		inFrames uint64
+	}{{"remembered", 0, true, 7}, {"forgotten", -1, false, 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Burst 5 at 2 frames/s: the burst takes over 2 s to refill.
+			b := newSessPeer(t, NodeOptions{}, SessionOptions{FrameRate: 2, FrameBurst: 5, ByteRate: -1, PeerMemory: tc.memory})
+			h := rawHost(t, b)
+			s := rawStream(t, h, b)
+			for i := range 5 {
+				WriteFrame(s, []byte{byte(i)})
+			}
+			for range 5 {
+				b.recv(t)
+			}
+			if ps, _ := b.s.Peer(h.ID()); ps.RateLimited != 0 {
+				t.Fatalf("burst rate limited: %+v", ps)
+			}
+			s.Close()
+			waitFor(t, func() bool { _, ok := b.s.Peer(h.ID()); return !ok })
+			if st := b.s.Stats(); st.RememberedPeers != map[bool]int{true: 1, false: 0}[tc.resumed] {
+				t.Errorf("stats %+v", st)
+			}
+
+			s = rawStream(t, h, b)
+			for i := range 2 {
+				WriteFrame(s, []byte{byte(i)})
+			}
+			for range 2 {
+				b.recv(t)
+			}
+			ps, _ := b.s.Peer(h.ID())
+			if ps.InFrames != tc.inFrames || (ps.RateLimited > 0) != tc.resumed {
+				t.Errorf("after reconnecting: %+v", ps)
+			}
+			if st := b.s.Stats(); st.RememberedPeers != 0 {
+				t.Errorf("stats %+v", st)
+			}
+		})
+	}
+}
+
+func TestPeerMemory(t *testing.T) {
+	now := time.Unix(1000, 0)
+	pm := newPeerMemory(10*time.Minute, 2, func() time.Time { return now })
+	a, b, c := &peerState{}, &peerState{}, &peerState{}
+	pm.put("a", a)
+	now = now.Add(time.Minute)
+	pm.put("b", b)
+	now = now.Add(time.Minute)
+	pm.put("c", c) // over the size: a, the least recently forgotten, goes
+	if pm.take("a") != nil || pm.len() != 2 {
+		t.Errorf("a still remembered (%d entries)", pm.len())
+	}
+	if pm.take("b") != b {
+		t.Error("b forgotten")
+	}
+	if pm.len() != 1 {
+		t.Errorf("take kept the entry: %d", pm.len())
+	}
+	now = now.Add(10*time.Minute - time.Second)
+	if pm.take("c") != c {
+		t.Error("c forgotten before its time")
+	}
+	pm.put("c", c)
+	now = now.Add(10 * time.Minute)
+	if pm.take("c") != nil {
+		t.Error("c remembered past PeerMemory")
+	}
+	pm.put("a", a)
+	now = now.Add(11 * time.Minute)
+	pm.put("b", b) // expires a
+	if pm.len() != 1 {
+		t.Errorf("expired entry kept: %d entries", pm.len())
+	}
+	off := newPeerMemory(-1, 10, time.Now)
+	off.put("a", a)
+	if off.take("a") != nil {
+		t.Error("disabled memory remembered")
 	}
 }

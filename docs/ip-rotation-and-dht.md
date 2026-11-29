@@ -44,7 +44,9 @@ peer ID belongs to is decided by the router from authenticated frame contents (d
 - `Send(ctx, peer.AddrInfo, frames)` writes the whole batch in **one stream write** (design §8.3).
 - `Inbound()` delivers `InboundFrame{Peer, Frame, Path, Relayed, Local, At}`. `Path` is `PathOf` the connection,
   e.g. `direct/tcp` or `relay (limited)`. `Local` is which of our peer IDs received the frame: the current host, or
-  one still draining after a rotation.
+  one still draining after a rotation. Frames are in order per peer and round-robin across peers that have frames
+  queued, so a busy peer's backlog doesn't delay everyone else's frames. Frames still queued when `Close` is called
+  are dropped.
 - `Events()` delivers `SessionEvent{Peer, Up, Path, Relayed, Local, Reason, At}`. A session is **up** while at
   least one stream with the peer is open in either direction. An `Up` event with a new path means the session moved,
   for example relay → direct.
@@ -100,14 +102,37 @@ host keep working until it retires. After a rotation:
 |-------|---------|----------------|
 | Frame size | 65 535 B (`MaxFrameLen`, configurable lower) | The stream is reset; zero-length frames too. Counted in `BadFrames`. |
 | Inbound streams per peer | 4 | The peer's oldest inbound stream is reset, so a peer reconnecting over a half-dead stream isn't locked out. Counted in `StreamsEvicted`. |
+| Inbound streams, all peers | 1024 (`MaxInboundStreams`) | The new stream is accepted and the least recently active other inbound stream is reset, taken from a peer we don't `Keep` if there is one. Counted in `StreamsEvicted` and `GlobalEvictions` (and the evicted peer's `Evicted`). |
 | Per-peer rate | 200 frames/s (burst 1000) and 1 MiB/s (burst 4 MiB) | That peer's streams are read more slowly. Flow control pushes back on the sender; nothing is dropped or disconnected. Counted in `RateLimited`. |
 | Idle stream | 10 min with no frame either way | The stream is closed gracefully. Kept peers' outbound streams are exempt. Counted in `IdleCloses`. |
 | Inbound queue | 1024 frames, shared | The frame is dropped. Counted in `QueueDrops`, globally and per peer. The libp2p handler never waits for the consumer. |
+| Queue share per peer | max(64, queue/4) frames (`PeerQueueShare`, at most the queue) | The frame is dropped and counted for that peer only (`QueueDrops`; globally also `ShareDrops`). A frame counts against its peer's share until the consumer takes it. |
 | Event queue | 256 events | The event is dropped and counted in `EventDrops`. Use `Peers()` to resync. |
 
+Why these choices:
+
+- **Queue shares.** The rate limit alone doesn't protect the queue: 200 frames/s with a 1000-frame burst fills a
+  1024-frame queue in one burst, and the consumer then drops every other peer's frames. With shares, one peer can
+  hold at most a quarter of the queue (64 frames for small queues), so four flooding peers are needed to fill it, and
+  each buddy's next frame still gets a slot as soon as the consumer catches up. Round-robin hand-off means a backlog
+  doesn't add latency to other peers' frames either. A single peer sending more than its share faster than the
+  consumer reads loses frames; the router's acks and retries (§8.8) cover that, as for any drop.
+- **Global stream cap: evict, don't refuse.** Refusing new streams at the cap would let anyone holding 1024 cheap
+  idle streams (one frame per peer ID every idle timeout) lock out every buddy. Evicting the least recently active
+  stream means an attacker can only churn idle slots, and must keep each of its streams busier than real buddies,
+  within their rate limits, to hold them. Kept peers (our buddies) are evicted only when every other inbound stream is
+  theirs too. A kept buddy whose inbound stream is evicted reconnects itself; frames on it were best effort anyway.
+  The libp2p resource manager still caps connections and streams below this layer.
+- **Peer memory.** When a session is forgotten (no streams, no `Keep`, no `Send` in progress), its rate limiters and
+  counters are kept for `PeerMemory` (10 min), for up to `PeerMemoryLen` (4096) peers, least recently forgotten
+  dropped first. A peer that reconnects within that window resumes its limiter state, so closing and reopening a
+  stream doesn't buy a fresh burst, and `Peer()` counters continue. A peer that rotates its peer ID is a new peer at
+  this layer; the cost of a fresh burst is then a rotation (a new host, relay reservation and DHT bootstrap).
+
 A remote that idles out our kept stream is reopened automatically. Presence heartbeats more frequent than the idle
-timeout avoid that churn. Per-peer counters live as long as the session (one with no streams, no `Keep` and no
-`Send` in progress is forgotten). The global counters in `Stats()` don't reset.
+timeout avoid that churn. Per-peer counters live as long as the session plus the peer memory window. The global
+counters in `Stats()` don't reset; it also reports gauges for open inbound streams, queued frames and remembered
+peers.
 
 Use one `Sessions` per `Node`: it owns the node's `/openaim/msg/1` handler.
 

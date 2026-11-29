@@ -26,6 +26,20 @@ const (
 	// shared by all peers. Frames arriving while it is full are dropped and
 	// counted.
 	DefaultSessionQueueLen = 1024
+	// MinPeerQueueShare is the smallest default per-peer share of the
+	// inbound queue: by default a peer may hold max(MinPeerQueueShare,
+	// QueueLen/4) queued frames (never more than QueueLen).
+	MinPeerQueueShare = 64
+	// DefaultMaxInboundStreams bounds the inbound /openaim/msg/1 streams of
+	// all peers together. Beyond it the least recently active inbound stream
+	// is reset, preferring peers we don't Keep.
+	DefaultMaxInboundStreams = 1024
+	// DefaultPeerMemory is how long a forgotten session's rate-limiter
+	// state and counters are remembered, so a peer that reconnects within
+	// it doesn't get a fresh burst. DefaultPeerMemoryLen bounds how many
+	// peers are remembered (least recently forgotten go first).
+	DefaultPeerMemory    = 10 * time.Minute
+	DefaultPeerMemoryLen = 4096
 	// DefaultSessionEventQueueLen is the capacity of the Up/Down event queue.
 	DefaultSessionEventQueueLen = 256
 	// DefaultMaxStreamsPerPeer bounds the inbound /openaim/msg/1 streams one
@@ -66,8 +80,13 @@ var ErrSessionsClosed = errors.New("ip: sessions closed")
 
 // SessionOptions configures NewSessions. Zero values mean the defaults above.
 type SessionOptions struct {
-	// QueueLen is the inbound frame queue capacity.
+	// QueueLen is the inbound frame queue capacity, shared by all peers.
 	QueueLen int
+	// PeerQueueShare is how many queued frames one peer may hold; a frame
+	// beyond it is dropped and counted for that peer only, so one peer
+	// can't fill the queue for everyone. Default max(MinPeerQueueShare,
+	// QueueLen/4); it is capped at QueueLen. Negative: no per-peer bound.
+	PeerQueueShare int
 	// EventQueueLen is the event queue capacity.
 	EventQueueLen int
 	// MaxFrameLen is the largest inbound frame accepted, at most (and by
@@ -77,6 +96,18 @@ type SessionOptions struct {
 	// stream beyond it evicts (resets) that peer's oldest inbound stream.
 	// Negative means no limit.
 	MaxStreamsPerPeer int
+	// MaxInboundStreams bounds concurrent inbound streams across all peers.
+	// A new stream beyond it is accepted and evicts (resets) the least
+	// recently active other inbound stream, preferring streams of peers
+	// that aren't kept: a stranger can't lock buddies out by holding every
+	// slot, only churn idle ones. Negative means no limit.
+	MaxInboundStreams int
+	// PeerMemory is how long a forgotten session's rate limiters and
+	// counters are remembered; a session created for the same peer within
+	// it resumes them. PeerMemoryLen bounds how many peers are remembered.
+	// Negative: forget at once.
+	PeerMemory    time.Duration
+	PeerMemoryLen int
 	// IdleTimeout closes streams without traffic; negative disables it.
 	IdleTimeout time.Duration
 	// SendTimeout is the default upper bound on a Send.
@@ -119,6 +150,9 @@ func (o SessionOptions) withDefaults() (SessionOptions, error) {
 	def(&o.EventQueueLen, DefaultSessionEventQueueLen)
 	def(&o.MaxFrameLen, MaxFrameLen)
 	def(&o.MaxStreamsPerPeer, DefaultMaxStreamsPerPeer)
+	def(&o.MaxInboundStreams, DefaultMaxInboundStreams)
+	def(&o.PeerMemoryLen, DefaultPeerMemoryLen)
+	defD(&o.PeerMemory, DefaultPeerMemory)
 	def(&o.FrameBurst, DefaultPeerFrameBurst)
 	def(&o.ByteBurst, DefaultPeerByteBurst)
 	defD(&o.IdleTimeout, DefaultSessionIdleTimeout)
@@ -142,6 +176,10 @@ func (o SessionOptions) withDefaults() (SessionOptions, error) {
 		return o, errors.New("ip: session rate-limit bursts must not be negative")
 	}
 	o.ByteBurst = max(o.ByteBurst, o.MaxFrameLen)
+	def(&o.PeerQueueShare, max(MinPeerQueueShare, o.QueueLen/4))
+	if o.PeerQueueShare > 0 {
+		o.PeerQueueShare = min(o.PeerQueueShare, o.QueueLen)
+	}
 	return o, nil
 }
 
@@ -185,19 +223,23 @@ type PeerSession struct {
 	Kept              bool
 	Inbound, Outbound int // open streams
 	// Counters since the session was created (a session with no streams,
-	// no Keep and no Send in progress is forgotten).
+	// no Keep and no Send in progress is forgotten), or since an earlier
+	// session with the peer was, if that was less than PeerMemory ago.
 	InFrames, InBytes, QueueDrops, BadFrames, Evicted, RateLimited uint64
 }
 
 // SessionStats are counters across all sessions, for metrics.
 type SessionStats struct {
 	InFrames, InBytes uint64
-	// QueueDrops are frames dropped because the inbound queue was full.
-	QueueDrops uint64
+	// QueueDrops are frames dropped because the inbound queue was full,
+	// or their peer held its whole share of it; ShareDrops counts the
+	// latter only.
+	QueueDrops, ShareDrops uint64
 	// BadFrames are oversize or zero-length frames; each reset its stream.
 	BadFrames uint64
-	// StreamsEvicted are inbound streams reset by MaxStreamsPerPeer.
-	StreamsEvicted uint64
+	// StreamsEvicted are inbound streams reset by MaxStreamsPerPeer or
+	// MaxInboundStreams; GlobalEvictions counts the latter only.
+	StreamsEvicted, GlobalEvictions uint64
 	// IdleCloses are streams closed by IdleTimeout.
 	IdleCloses uint64
 	// RateLimited counts frames after which a peer's stream was throttled.
@@ -216,10 +258,15 @@ type SessionStats struct {
 	Disconnects uint64
 	// EventDrops are SessionEvents dropped because Events was full.
 	EventDrops uint64
+
+	// Gauges: inbound streams open, frames queued for Inbound, and peers
+	// whose state is remembered after their session was forgotten.
+	InboundStreams, Queued, RememberedPeers int
 }
 
 type sessionCounters struct {
-	inFrames, inBytes, queueDrops, badFrames, evicted, idleCloses, rateLimited  atomic.Uint64
+	inFrames, inBytes, queueDrops, shareDrops, badFrames, evicted, idleCloses   atomic.Uint64
+	globalEvictions, rateLimited                                                atomic.Uint64
 	outFrames, outBytes, sends, sendFailures, writeErrors, opened, openFailures atomic.Uint64
 	migrations, disconnects, eventDrops                                         atomic.Uint64
 }
@@ -269,14 +316,18 @@ type Sessions struct {
 	mu     sync.Mutex
 	closed bool
 	peers  map[peer.ID]*session
+	memory *peerMemory // forgotten sessions' peerState
 
 	unsub   func()
 	detach  func()
 	unnotif []func() // for hosts already draining at start
 
+	q       *fairQueue        // read loops push, dispatch hands to in
+	in      chan InboundFrame // unbuffered: the queue is q
+	inbound atomic.Int64      // inbound streams counted against MaxInboundStreams
+
 	chMu     sync.RWMutex
 	chClosed bool
-	in       chan InboundFrame
 	ev       chan SessionEvent
 
 	st sessionCounters
@@ -286,9 +337,8 @@ type session struct {
 	id      peer.ID
 	sendSem chan struct{} // serializes Sends (and retirements)
 	wake    chan struct{} // nudges the keeper
-	frames  *rate.Limiter // nil: unlimited
-	bytes   *rate.Limiter
-	kept    atomic.Bool // mirrors keep, for readers
+	kept    atomic.Bool   // mirrors keep, for readers
+	*peerState
 
 	mu           sync.Mutex
 	addrs        []ma.Multiaddr
@@ -302,8 +352,6 @@ type session struct {
 	path         string
 	relayed      bool
 	local        peer.ID
-
-	inFrames, inBytes, queueDrops, badFrames, evicted, rateLimited atomic.Uint64
 }
 
 type sstream struct {
@@ -319,6 +367,10 @@ type sstream struct {
 	// halfClosed is set (under sess.mu) once flush has closed our write
 	// side; the stream ends when the peer closes its side.
 	halfClosed bool
+	// counted is set while an inbound stream counts against
+	// MaxInboundStreams: from its acceptance until it is chosen for
+	// eviction or removed, whichever comes first.
+	counted atomic.Bool
 }
 
 // NewSessions starts /openaim/msg/1 on n.
@@ -328,11 +380,13 @@ func NewSessions(n *Node, o SessionOptions) (*Sessions, error) {
 		return nil, err
 	}
 	s := &Sessions{
-		node:  n,
-		o:     o,
-		peers: map[peer.ID]*session{},
-		in:    make(chan InboundFrame, o.QueueLen),
-		ev:    make(chan SessionEvent, o.EventQueueLen),
+		node:   n,
+		o:      o,
+		peers:  map[peer.ID]*session{},
+		memory: newPeerMemory(o.PeerMemory, o.PeerMemoryLen, time.Now),
+		q:      newFairQueue(o.QueueLen, o.PeerQueueShare),
+		in:     make(chan InboundFrame),
+		ev:     make(chan SessionEvent, o.EventQueueLen),
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.sendCtx, s.sendCancel = context.WithCancel(s.ctx)
@@ -361,11 +415,15 @@ func NewSessions(n *Node, o SessionOptions) (*Sessions, error) {
 		}
 	}
 	s.unsub = n.Subscribe(s.onRotate)
+	s.wg.Add(1)
+	go s.dispatch()
 	n.SetStreamHandler(MsgProtocol, s.handle)
 	return s, nil
 }
 
-// Inbound delivers received frames. It is closed by Close.
+// Inbound delivers received frames, round-robin across peers when several
+// have frames queued, in order per peer. It is closed by Close; frames still
+// queued then are dropped.
 func (s *Sessions) Inbound() <-chan InboundFrame { return s.in }
 
 // Events delivers session state changes, in order per peer. It is closed by
@@ -527,18 +585,24 @@ func (s *Sessions) Peers() []PeerSession {
 
 // Stats returns the counters.
 func (s *Sessions) Stats() SessionStats {
+	s.mu.Lock()
+	remembered := s.memory.len()
+	s.mu.Unlock()
 	c := &s.st
 	return SessionStats{
 		InFrames: c.inFrames.Load(), InBytes: c.inBytes.Load(),
-		QueueDrops: c.queueDrops.Load(), BadFrames: c.badFrames.Load(),
-		StreamsEvicted: c.evicted.Load(), IdleCloses: c.idleCloses.Load(),
-		RateLimited: c.rateLimited.Load(),
-		OutFrames:   c.outFrames.Load(), OutBytes: c.outBytes.Load(),
+		QueueDrops: c.queueDrops.Load(), ShareDrops: c.shareDrops.Load(),
+		BadFrames:      c.badFrames.Load(),
+		StreamsEvicted: c.evicted.Load(), GlobalEvictions: c.globalEvictions.Load(),
+		IdleCloses: c.idleCloses.Load(), RateLimited: c.rateLimited.Load(),
+		OutFrames: c.outFrames.Load(), OutBytes: c.outBytes.Load(),
 		Sends: c.sends.Load(), SendFailures: c.sendFailures.Load(),
 		WriteErrors:   c.writeErrors.Load(),
 		StreamsOpened: c.opened.Load(), OpenFailures: c.openFailures.Load(),
 		Migrations: c.migrations.Load(), Disconnects: c.disconnects.Load(),
-		EventDrops: c.eventDrops.Load(),
+		EventDrops:     c.eventDrops.Load(),
+		InboundStreams: int(s.inbound.Load()), Queued: s.q.len(),
+		RememberedPeers: remembered,
 	}
 }
 
@@ -589,9 +653,9 @@ func (s *Sessions) Close() error {
 		s.removeStream(st, "closed", false)
 	}
 	s.wg.Wait()
+	close(s.in) // dispatch has returned
 	s.chMu.Lock()
 	s.chClosed = true
-	close(s.in)
 	close(s.ev)
 	s.chMu.Unlock()
 	return nil
@@ -697,11 +761,16 @@ func (s *Sessions) getLocked(p peer.ID) *session {
 		return sess
 	}
 	sess := &session{id: p, sendSem: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
-	if s.o.FrameRate > 0 {
-		sess.frames = rate.NewLimiter(rate.Limit(s.o.FrameRate), max(s.o.FrameBurst, 1))
-	}
-	if s.o.ByteRate > 0 {
-		sess.bytes = rate.NewLimiter(rate.Limit(s.o.ByteRate), s.o.ByteBurst)
+	// A peer that was here a moment ago resumes its limiters (no fresh
+	// burst for reconnecting) and its counters.
+	if sess.peerState = s.memory.take(p); sess.peerState == nil {
+		sess.peerState = &peerState{}
+		if s.o.FrameRate > 0 {
+			sess.frames = rate.NewLimiter(rate.Limit(s.o.FrameRate), max(s.o.FrameBurst, 1))
+		}
+		if s.o.ByteRate > 0 {
+			sess.bytes = rate.NewLimiter(rate.Limit(s.o.ByteRate), s.o.ByteBurst)
+		}
 	}
 	s.peers[p] = sess
 	return sess
@@ -733,7 +802,8 @@ func (s *Sessions) unpin(sess *session) {
 	s.maybeRemove(sess)
 }
 
-// maybeRemove forgets a session with no streams, no Keep and no Send.
+// maybeRemove forgets a session with no streams, no Keep and no Send. Its
+// peerState is remembered for PeerMemory.
 func (s *Sessions) maybeRemove(sess *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -741,6 +811,7 @@ func (s *Sessions) maybeRemove(sess *session) {
 	defer sess.mu.Unlock()
 	if !sess.keep && sess.sending == 0 && len(sess.streams) == 0 && s.peers[sess.id] == sess {
 		delete(s.peers, sess.id)
+		s.memory.put(sess.id, sess.peerState)
 	}
 }
 
@@ -886,6 +957,7 @@ func (s *Sessions) removeStream(st *sstream, reason string, reset bool) {
 		if i := slices.Index(sess.streams, st); i >= 0 {
 			sess.streams = slices.Delete(sess.streams, i, i+1)
 		}
+		s.uncount(st)
 		if sess.active == st {
 			sess.active = nil
 		}
@@ -1113,32 +1185,94 @@ func (s *Sessions) handle(ns network.Stream) {
 	sess := s.getLocked(ns.Conn().RemotePeer())
 	st.sess = sess
 	sess.mu.Lock()
-	var evict *sstream
+	var perPeer *sstream
 	if s.o.MaxStreamsPerPeer > 0 {
+		var oldest *sstream
 		n := 0
 		for _, o := range sess.streams {
-			if !o.outbound {
-				if evict == nil {
-					evict = o
+			// Streams already chosen for eviction don't count.
+			if !o.outbound && o.counted.Load() {
+				if oldest == nil {
+					oldest = o
 				}
 				n++
 			}
 		}
-		if n < s.o.MaxStreamsPerPeer {
-			evict = nil
+		if n >= s.o.MaxStreamsPerPeer && s.uncount(oldest) {
+			perPeer = oldest
 		}
 	}
 	sess.streams = append(sess.streams, st)
+	st.counted.Store(true)
+	s.inbound.Add(1)
 	sess.updateLocked(s, "inbound stream")
 	sess.mu.Unlock()
+	var global []*sstream
+	if limit := int64(s.o.MaxInboundStreams); limit > 0 {
+		for s.inbound.Load() > limit {
+			v := s.victimLocked(st)
+			if v == nil {
+				break
+			}
+			if s.uncount(v) {
+				global = append(global, v)
+			}
+		}
+	}
 	s.wg.Add(1)
 	s.mu.Unlock()
-	if evict != nil {
+	if perPeer != nil {
 		s.st.evicted.Add(1)
 		sess.evicted.Add(1)
-		s.removeStream(evict, "stream limit", true)
+		s.removeStream(perPeer, "stream limit", true)
+	}
+	for _, v := range global {
+		s.st.evicted.Add(1)
+		s.st.globalEvictions.Add(1)
+		v.sess.evicted.Add(1)
+		s.removeStream(v, "inbound stream limit", true)
 	}
 	s.readLoop(st)
+}
+
+// uncount stops st counting against MaxInboundStreams. It reports whether
+// st was counted, so of concurrent callers exactly one gets true.
+func (s *Sessions) uncount(st *sstream) bool {
+	if st.counted.CompareAndSwap(true, false) {
+		s.inbound.Add(-1)
+		return true
+	}
+	return false
+}
+
+// victimLocked picks the inbound stream MaxInboundStreams evicts: of the
+// counted inbound streams other than except, one of a peer we don't Keep if
+// there is any, and of those the least recently active. Called with s.mu
+// held, so one caller at a time takes the session locks in turn.
+func (s *Sessions) victimLocked(except *sstream) *sstream {
+	var (
+		best     *sstream
+		bestKept bool
+		bestLast int64
+	)
+	for _, sess := range s.peers {
+		kept := sess.kept.Load()
+		if best != nil && kept && !bestKept {
+			continue
+		}
+		sess.mu.Lock()
+		for _, st := range sess.streams {
+			if st.outbound || st == except || !st.counted.Load() {
+				continue
+			}
+			last := st.last.Load()
+			if best == nil || bestKept && !kept || bestKept == kept && last < bestLast {
+				best, bestKept, bestLast = st, kept, last
+			}
+		}
+		sess.mu.Unlock()
+	}
+	return best
 }
 
 // readLoop reads frames from st until it ends. Every stream is read, so a
@@ -1262,18 +1396,38 @@ func (s *Sessions) throttle(st *sstream, size int) bool {
 	return false
 }
 
-// deliver queues f without blocking; a full queue drops it.
+// deliver queues f without blocking; a full queue, or a full share of it
+// for the peer, drops it.
 func (s *Sessions) deliver(st *sstream, f InboundFrame) {
-	s.chMu.RLock()
-	defer s.chMu.RUnlock()
-	if s.chClosed {
-		return
-	}
-	select {
-	case s.in <- f:
-	default:
+	if ok, overShare := s.q.push(f); !ok {
 		s.st.queueDrops.Add(1)
 		st.sess.queueDrops.Add(1)
+		if overShare {
+			s.st.shareDrops.Add(1)
+		}
+	}
+}
+
+// dispatch hands queued frames to the consumer until Sessions closes. A
+// frame keeps its place in the queue's accounting until it is taken.
+func (s *Sessions) dispatch() {
+	defer s.wg.Done()
+	for {
+		f, ok := s.q.pop()
+		if !ok {
+			select {
+			case <-s.q.ready:
+				continue
+			case <-s.ctx.Done():
+				return
+			}
+		}
+		select {
+		case s.in <- f:
+			s.q.done(f.Peer)
+		case <-s.ctx.Done():
+			return
+		}
 	}
 }
 
