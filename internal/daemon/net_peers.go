@@ -302,6 +302,9 @@ func (s *netState) accepted(b store.Buddy, r *pb.Reach) {
 		}
 	}
 	s.rt.Kick(b.ID)
+	// They are about to look us up: our record for them shouldn't wait
+	// for the publisher's spread.
+	s.pub.Hurry(b.Key)
 	s.wakeLookups()
 }
 
@@ -358,10 +361,15 @@ func (s *netState) liveRoute(id int64) bool {
 }
 
 // queued tells the router about a newly queued message, and looks the buddy
-// up first if we have no live session with them (design §7.2).
+// up first if we have no live session with them (design §7.2); our record
+// for them goes out without the publisher's spread, so their lookup of us
+// finds it too.
 func (s *netState) queued(id int64) {
 	s.rt.Kick(id)
 	if !s.liveRoute(id) {
+		if k, err := s.keyOf(s.ctx, id); err == nil {
+			s.pub.Hurry(k)
+		}
 		s.lookupSoon(id)
 	}
 }

@@ -264,10 +264,16 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	}
 	if s.pub, err = rendezvous.NewPublisher(rendezvous.PublisherOptions{
 		Store: countingDHT{putter: s.dht, m: s.met}, Node: s.node, Refresh: o.PublishRefresh, Retry: o.PublishRetry, PutInterval: o.PublishPutInterval,
+		Seqs: seqStore{n.store},
 		OnPublish: func(e rendezvous.PublishEvent) {
 			s.met.publishes.With(okLabel(e.Err)).Inc()
 			if e.Err != nil {
 				s.log.Debug("rendezvous put failed", "buddy", e.Buddy.KeyID(), "err", e.Err)
+			}
+			if e.SeqErr != nil {
+				// The put went ahead; only the tie-break after a restart
+				// with the clock stepped back is at risk.
+				s.log.Warn("rendezvous seq not saved", "buddy", e.Buddy.KeyID(), "day", e.Day, "err", e.SeqErr)
 			}
 		},
 	}); err != nil {
@@ -820,6 +826,7 @@ func (s *netState) maintenanceLoop() {
 	if _, err := s.n.RedeliverRequests(s.ctx); err != nil && s.ctx.Err() == nil {
 		s.log.Warn("resending requests", "err", err)
 	}
+	s.pruneSeqs()
 	sweep := time.NewTicker(s.o.SweepInterval)
 	defer sweep.Stop()
 	redeliver := time.NewTicker(s.o.RedeliverInterval)
@@ -832,6 +839,7 @@ func (s *netState) maintenanceLoop() {
 			if _, err := s.n.store.ExpireDedup(s.ctx, s.n.now()); err != nil && s.ctx.Err() == nil {
 				s.log.Warn("expiring dedup entries", "err", err)
 			}
+			s.pruneSeqs()
 		case <-redeliver.C:
 			if _, err := s.n.RedeliverRequests(s.ctx); err != nil && s.ctx.Err() == nil {
 				s.log.Warn("resending requests", "err", err)

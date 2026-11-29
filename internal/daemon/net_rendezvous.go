@@ -7,9 +7,11 @@ import (
 
 	lpeer "github.com/libp2p/go-libp2p/core/peer"
 
+	"github.com/aghman/openaim/internal/frame"
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/rendezvous"
 	"github.com/aghman/openaim/internal/router"
+	"github.com/aghman/openaim/internal/store"
 )
 
 // Rendezvous lookups (spec/dht-records.md): for each accepted buddy without
@@ -118,6 +120,10 @@ func (s *netState) lookup(ctx context.Context, id int64, k identity.PublicKey) (
 	if err != nil {
 		return rendezvous.Found{}, err
 	}
+	if !s.liveRoute(id) {
+		// We're trying to reach them, so they may well be looking for us.
+		s.pub.Hurry(k)
+	}
 	lctx, cancel := context.WithTimeout(ctx, s.o.LookupTimeout)
 	f, err := rendezvous.Lookup(lctx, countingDHT{getter: s.dht, m: s.met}, p.Recv, s.n.now())
 	cancel()
@@ -156,4 +162,25 @@ func (n *Node) LookupBuddy(ctx context.Context, sel string) (lpeer.AddrInfo, err
 		return lpeer.AddrInfo{}, err
 	}
 	return f.AddrInfo(), nil
+}
+
+// seqStore is the publisher's rendezvous.SeqStore, in the node's store.
+// Saves outlive a stopping daemon's context: the publisher's last puts
+// still record their seqs.
+type seqStore struct{ st *store.Store }
+
+func (s seqStore) LastSeq(key string) (uint64, error) {
+	return s.st.RendezvousSeq(context.Background(), key)
+}
+
+func (s seqStore) SaveSeq(key string, day uint32, seq uint64) error {
+	return s.st.SaveRendezvousSeq(context.Background(), key, day, seq)
+}
+
+// pruneSeqs forgets saved rendezvous seqs whose day is over by
+// store.RendezvousSeqDays.
+func (s *netState) pruneSeqs() {
+	if _, err := s.n.store.PruneRendezvousSeqs(s.ctx, frame.Day(s.n.now())); err != nil && s.ctx.Err() == nil {
+		s.log.Warn("pruning rendezvous seqs", "err", err)
+	}
 }

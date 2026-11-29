@@ -13,6 +13,7 @@ import (
 	"github.com/aghman/openaim/internal/frame"
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/metrics"
+	"github.com/aghman/openaim/internal/rendezvous"
 	"github.com/aghman/openaim/internal/router"
 )
 
@@ -241,6 +242,20 @@ func TestNetworkMetrics(t *testing.T) {
 	}
 	if sa.Value("openaim_relay_reservations_total", "result", "ok") < 1 || sa.Value("openaim_dht_puts_total", "result", "ok") < 1 {
 		t.Errorf("results: %+v %+v", sa.Family("openaim_relay_reservations_total"), sa.Family("openaim_dht_puts_total"))
+	}
+	for _, name := range []string{"openaim_ip_share_drops_total", "openaim_ip_global_evictions_total",
+		"openaim_ip_inbound_streams", "openaim_ip_inbound_queued", "openaim_ip_remembered_peers"} {
+		if sa.Family(name) == nil {
+			t.Errorf("no %s", name)
+		}
+	}
+	// The publisher saved the seq of a's record for b.
+	p, err := a.pair(b.Identity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seq, err := a.store.RendezvousSeq(ctx, rendezvous.Derive(p.Send, frame.Day(time.Now())).Key); err != nil || seq == 0 {
+		t.Errorf("saved rendezvous seq %d, %v", seq, err)
 	}
 
 	// The relay cuts the circuit every 3 s.

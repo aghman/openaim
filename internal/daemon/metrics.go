@@ -320,13 +320,17 @@ func (s *netState) registerNetMetrics(r *metrics.Registry) {
 	ss("openaim_ip_frames_out_total", "Frames sent on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.OutFrames })
 	ss("openaim_ip_bytes_out_total", "Frame bytes sent on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.OutBytes })
 	ss("openaim_ip_bad_frames_total", "Oversize or empty frames; each reset its stream.", func(st ip.SessionStats) uint64 { return st.BadFrames })
-	ss("openaim_ip_streams_evicted_total", "Inbound streams reset by the per-peer stream limit.",
+	ss("openaim_ip_streams_evicted_total", "Inbound streams reset by the per-peer or the global inbound stream limit.",
 		func(st ip.SessionStats) uint64 { return st.StreamsEvicted })
+	ss("openaim_ip_global_evictions_total", "Inbound streams reset by the global inbound stream limit (part of streams_evicted).",
+		func(st ip.SessionStats) uint64 { return st.GlobalEvictions })
 	ss("openaim_ip_rate_limited_total", "Frames after which a peer's stream was throttled.",
 		func(st ip.SessionStats) uint64 { return st.RateLimited })
 	ss("openaim_ip_idle_closes_total", "Streams closed for idleness.", func(st ip.SessionStats) uint64 { return st.IdleCloses })
-	ss("openaim_ip_queue_drops_total", "Inbound frames dropped because the queue was full.",
+	ss("openaim_ip_queue_drops_total", "Inbound frames dropped because the queue was full or their peer held its whole share of it.",
 		func(st ip.SessionStats) uint64 { return st.QueueDrops })
+	ss("openaim_ip_share_drops_total", "Inbound frames dropped because their peer held its whole share of the queue (part of queue_drops).",
+		func(st ip.SessionStats) uint64 { return st.ShareDrops })
 	ss("openaim_ip_event_drops_total", "Session events dropped because the daemon fell behind.",
 		func(st ip.SessionStats) uint64 { return st.EventDrops })
 	ss("openaim_ip_migrations_total", "Relayed streams replaced by direct ones.", func(st ip.SessionStats) uint64 { return st.Migrations })
@@ -384,6 +388,13 @@ func (s *netState) registerNetMetrics(r *metrics.Registry) {
 		}
 		return float64(up)
 	})
+	sg := func(name, help string, get func(st ip.SessionStats) int) {
+		r.GaugeFunc(name, help, func() float64 { return float64(get(s.sess.Stats())) })
+	}
+	sg("openaim_ip_inbound_streams", "Inbound /openaim/msg/1 streams open.", func(st ip.SessionStats) int { return st.InboundStreams })
+	sg("openaim_ip_inbound_queued", "Inbound frames waiting for the daemon.", func(st ip.SessionStats) int { return st.Queued })
+	sg("openaim_ip_remembered_peers", "Peers whose session counters are remembered after their session was forgotten.",
+		func(st ip.SessionStats) int { return st.RememberedPeers })
 	r.GaugeFunc("openaim_dht_routing_table_peers", "Peers in the current DHT routing table.", func() float64 {
 		if kd, err := s.dht.Instance(); err == nil {
 			return float64(kd.RoutingTable().Size())

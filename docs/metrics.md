@@ -74,12 +74,13 @@ key other than the pinned one.
 
 | Metric | Meaning |
 |--------|---------|
-| `openaim_ip_*_total` | `ip.Sessions.Stats`: frames_in, bytes_in, frames_out, bytes_out, bad_frames, streams_evicted, rate_limited, idle_closes, queue_drops, event_drops, migrations (relay → direct), disconnects, sends, send_failures, write_errors, streams_opened, stream_open_failures |
+| `openaim_ip_*_total` | `ip.Sessions.Stats`: frames_in, bytes_in, frames_out, bytes_out, bad_frames, streams_evicted (per-peer or global stream limit), global_evictions (the global limit only), rate_limited, idle_closes, queue_drops (queue full, or the peer's share of it), share_drops (the share only), event_drops, migrations (relay → direct), disconnects, sends, send_failures, write_errors, streams_opened, stream_open_failures |
 | `openaim_ip_session_ups_total{route}` | sessions coming up or changing path |
 | `openaim_ip_relay_resets_total` | relayed sessions that went down (relay resets and circuit limits) |
 | `openaim_ip_hole_punches_total{result}` | DCUtR hole punches finished; the success rate is `ok` / all |
 | `openaim_ip_rotations_total`, `openaim_ip_rotation_failures_total` | network key rotations, and failed ones |
 | `openaim_ip_generation`, `openaim_ip_sessions_up` | gauges |
+| `openaim_ip_inbound_streams`, `openaim_ip_inbound_queued`, `openaim_ip_remembered_peers` | gauges (`ip.Sessions.Stats`): inbound streams open, inbound frames waiting for the daemon, peers whose counters are remembered after their session was forgotten |
 | `openaim_relay_reservations_total{result}`, `openaim_relay_reservations_active` | reservation attempts; relays holding one now |
 | `openaim_dht_routing_table_peers` | gauge |
 | `openaim_dht_puts_total{result}`, `openaim_dht_gets_total{result}` | rendezvous record puts and gets to the DHT |

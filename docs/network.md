@@ -77,8 +77,12 @@ and presence follows.
   Router events for IMs become `message_updated` (queued → sent → acked, or failed). Blocking a buddy fails their
   queued messages.
 - **Rendezvous**: a record for every accepted buddy and every buddy we asked (so they find us once they accept),
-  republished on rotation and address changes. Accepted buddies without a live session are looked up with backoff
-  (30 s doubling to 30 min), and at once when an IM is queued for them; `LookupBuddy` does it on demand.
+  republished on rotation and address changes. The last seq signed per DHT key is kept in the store
+  (`rendezvous_seqs`, migration 0007; pruned two days after its day), so a restart with the clock stepped back still
+  signs above the records already out there. Accepted buddies without a live session are looked up with backoff
+  (30 s doubling to 30 min), and at once when an IM is queued for them; `LookupBuddy` does it on demand. Our own
+  record for a buddy skips the publisher's random spread (`Publisher.Hurry`) when we queue a message for them with no
+  live route, when we start looking them up, and when they are newly accepted: they are probably looking for us too.
 - **Presence**: the tracker's Sender seals PRESENCE (no ACK, not persisted, seq from the same counter so two in one
   second don't tie) and sends it on the buddy's route. Transitions become `buddy_presence` events (with door open /
   door close); `FetchAway` sends PROFILE_REQ; `SetPresence` and the `Activity` RPC feed it; own changes it makes by
