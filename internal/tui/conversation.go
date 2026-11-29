@@ -14,7 +14,10 @@ import (
 // The route-capacity counter (design §8.3, §8.4). Every IM is sealed in the
 // mesh layout so it can take any route (M1 has no IP-only content yet):
 // fragment 0 carries 159 bytes of text, each later fragment 166, and an IM
-// has at most 4 fragments, 657 bytes before compression.
+// has at most 4 fragments, 657 bytes before compression. The daemon reports
+// each buddy's exact budget (Buddy.im_capacity_bytes: the inner header grows
+// a byte once the seq passes 127); these are the defaults for a daemon that
+// doesn't.
 const (
 	firstFragBytes = 159
 	laterFragBytes = 166
@@ -22,26 +25,79 @@ const (
 	maxIMBytes     = firstFragBytes + (maxFrags-1)*laterFragBytes // 657
 )
 
+// imBudget is how much text an IM to one buddy carries.
+type imBudget struct {
+	first, later, frags int // bytes in fragment 0, in each later one; fragments
+}
+
+var defaultBudget = imBudget{first: firstFragBytes, later: laterFragBytes, frags: maxFrags}
+
+// budgetFor is b's budget from the daemon's im_capacity_bytes (and its
+// fragment layout), else the default.
+func budgetFor(b *pb.Buddy) imBudget {
+	total := int(b.GetImCapacityBytes())
+	if total == 0 {
+		return defaultBudget
+	}
+	bud := imBudget{later: int(b.GetImFragmentBytes()), frags: int(b.GetImMaxFragments())}
+	if bud.later <= 0 || bud.frags <= 0 {
+		bud.later, bud.frags = laterFragBytes, maxFrags
+	}
+	// The header (the bytes the full layout carries beyond total) all sits
+	// in fragment 0.
+	bud.first = bud.later - (bud.later*bud.frags - total)
+	if bud.first <= 0 || bud.first > bud.later {
+		return defaultBudget // not a layout we understand
+	}
+	return bud
+}
+
+func (b imBudget) max() int { return b.first + (b.frags-1)*b.later }
+
 // capacity says how many fragments n bytes of text take and how many bytes
 // are left in the last one. left is negative when n doesn't fit at all.
-func capacity(n int) (frags, left int) {
-	if n <= firstFragBytes {
-		return 1, firstFragBytes - n
+func (b imBudget) capacity(n int) (frags, left int) {
+	if n <= b.first {
+		return 1, b.first - n
 	}
-	frags = 1 + (n-firstFragBytes+laterFragBytes-1)/laterFragBytes
-	if frags > maxFrags {
-		return maxFrags, maxIMBytes - n
+	frags = 1 + (n-b.first+b.later-1)/b.later
+	if frags > b.frags {
+		return b.frags, b.max() - n
 	}
-	return frags, firstFragBytes + (frags-1)*laterFragBytes - n
+	return frags, b.first + (frags-1)*b.later - n
 }
 
 // counterText is "159 bytes left (1/4)", or "12 bytes over (max 657)".
-func counterText(n int) string {
-	frags, left := capacity(n)
+func (b imBudget) counterText(n int) string {
+	frags, left := b.capacity(n)
 	if left < 0 {
-		return fmt.Sprintf("%d %s over (max %d)", -left, plural(-left, "byte"), maxIMBytes)
+		return fmt.Sprintf("%d %s over (max %d)", -left, plural(-left, "byte"), b.max())
 	}
-	return fmt.Sprintf("%d %s left (%d/%d)", left, plural(left, "byte"), frags, maxFrags)
+	return fmt.Sprintf("%d %s left (%d/%d)", left, plural(left, "byte"), frags, b.frags)
+}
+
+// capacity and counterText use the default budget.
+func capacity(n int) (frags, left int) { return defaultBudget.capacity(n) }
+func counterText(n int) string         { return defaultBudget.counterText(n) }
+
+// imBudget is the open conversation's budget.
+func (m *Model) imBudget() imBudget {
+	if b, ok := m.buddies[m.open]; ok {
+		return budgetFor(b)
+	}
+	return defaultBudget
+}
+
+// routeBadge marks a buddy with an IP session up in the buddy list: "🌐"
+// for a direct connection, "🌐 relay" through a relay. "" for none.
+func routeBadge(b *pb.Buddy) string {
+	switch b.GetRoute() {
+	case pb.Route_ROUTE_IP_DIRECT:
+		return "🌐"
+	case pb.Route_ROUTE_IP_RELAY:
+		return "🌐 relay"
+	}
+	return ""
 }
 
 func plural(n int, word string) string {
@@ -213,8 +269,9 @@ func (m *Model) inputLine(width int) (string, int) {
 		return t.render(t.dim, "> "), -1
 	}
 	n := len(m.input.Value())
-	counter := counterText(n)
-	_, left := capacity(n)
+	bud := m.imBudget()
+	counter := bud.counterText(n)
+	_, left := bud.capacity(n)
 	switch {
 	case left < 0:
 		counter = t.render(t.errStyle, counter)

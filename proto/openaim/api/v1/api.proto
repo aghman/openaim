@@ -313,6 +313,30 @@ message Buddy {
   string recovery_key = 20;
   // Our latest request to them, if we sent one.
   OutgoingRequest outgoing_request = 21;
+
+  // How a session with the buddy is up right now (design §7.2): NONE when
+  // none is (an IM then waits, or the router dials them first). It is a
+  // snapshot when the buddy was read; there is no event for a session
+  // moving from a relay to a direct connection.
+  Route route = 22;
+  // The most bytes of text (UTF-8, before compression) the buddy's next IM
+  // can carry, for a counter: the IM layout's capacity (im_fragment_bytes ×
+  // im_max_fragments) less the inner header, whose seq varint grows past
+  // seq 127. IMs are sealed in the mesh layout whatever the route, so a
+  // queued IM can take any route (design §8.3): 657 bytes, then 656. The
+  // first fragment carries im_fragment_bytes less the header (159 bytes),
+  // each later one im_fragment_bytes (166). 0 for a blocked buddy, who
+  // can't be messaged.
+  uint32 im_capacity_bytes = 23;
+  uint32 im_fragment_bytes = 24;
+  uint32 im_max_fragments = 25;
+}
+
+enum Route {
+  ROUTE_UNSPECIFIED = 0; // not reported (an older daemon)
+  ROUTE_NONE = 1;        // no session up
+  ROUTE_IP_DIRECT = 2;   // an IP session over a direct connection
+  ROUTE_IP_RELAY = 3;    // an IP session through a circuit relay
 }
 
 // A buddy request we received. Repeat requests from the same key are

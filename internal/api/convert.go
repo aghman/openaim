@@ -33,6 +33,12 @@ var handleStatuses = map[store.HandleStatus]pb.HandleStatus{
 	store.HandleUnreachable: pb.HandleStatus_HANDLE_STATUS_UNREACHABLE,
 }
 
+var routes = map[daemon.Route]pb.Route{
+	daemon.RouteNone:     pb.Route_ROUTE_NONE,
+	daemon.RouteIPDirect: pb.Route_ROUTE_IP_DIRECT,
+	daemon.RouteIPRelay:  pb.Route_ROUTE_IP_RELAY,
+}
+
 var requestStates = map[store.RequestState]pb.RequestState{
 	store.RequestQueued:   pb.RequestState_REQUEST_STATE_QUEUED,
 	store.RequestSent:     pb.RequestState_REQUEST_STATE_SENT,
@@ -55,6 +61,13 @@ func (s *server) buddyPB(b store.Buddy, hc *store.HandleCheck, det *daemon.Buddy
 		Presence:    buddyPresencePB(s.n.BuddyPresence(b.Key)),
 		DisplayName: s.n.DisplayName(b),
 		ShortHandle: s.n.ShortHandle(b.Handle),
+		Route:       routes[s.n.BuddyRoute(b)],
+		// The IM layout's numbers, for a counter's fragment display.
+		ImFragmentBytes: uint32(daemon.SendLayout.FragmentCapacity()),
+		ImMaxFragments:  uint32(daemon.SendLayout.MaxFragments()),
+	}
+	if b.State != store.Blocked {
+		out.ImCapacityBytes = uint32(daemon.IMCapacity(b.SendSeq + 1))
 	}
 	if b.RecoveryKey != nil {
 		out.RecoveryKey = b.RecoveryKey.String()

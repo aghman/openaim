@@ -160,6 +160,11 @@ func TestEveryRPC(t *testing.T) {
 	if len(list.GetBuddies()) != 2 || list.GetBuddies()[0].GetPetname() != "Bob" || list.GetBuddies()[1].GetGroup() != "Family" {
 		t.Fatalf("buddies %v", list.GetBuddies())
 	}
+	// Offline: no route; the mesh layout's budget for seq 1.
+	if b0 := list.GetBuddies()[0]; b0.GetRoute() != pb.Route_ROUTE_NONE || b0.GetImCapacityBytes() != 657 ||
+		b0.GetImFragmentBytes() != 166 || b0.GetImMaxFragments() != 4 {
+		t.Fatalf("route and capacity %v", b0)
+	}
 
 	// SetBuddyVerified, by petname (any case).
 	v, err := c.SetBuddyVerified(ctx, &pb.SetBuddyVerifiedRequest{Buddy: "bob", Verified: true})

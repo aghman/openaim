@@ -675,8 +675,8 @@ func (m *Model) send() tea.Cmd {
 	if m.open == "" || strings.TrimSpace(text) == "" {
 		return nil
 	}
-	if n := len(text); n > maxIMBytes {
-		m.setErr(counterText(n) + ": shorten the message to send it")
+	if bud := m.imBudget(); len(text) > bud.max() {
+		m.setErr(bud.counterText(len(text)) + ": shorten the message to send it")
 		return nil
 	}
 	m.input.Reset()

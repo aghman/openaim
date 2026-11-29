@@ -187,6 +187,11 @@ func TestNetworkOverAPI(t *testing.T) {
 	if p := ls.GetBuddies()[0].GetPresence(); p.GetState() != pb.PresenceState_PRESENCE_STATE_ONLINE || !p.GetConnected() || p.GetSince() == nil {
 		t.Fatalf("listed presence %v", p)
 	}
+	// The session is up through the relay (the gater forbids direct
+	// connections); IMs keep the mesh layout's budget.
+	if bb := ls.GetBuddies()[0]; bb.GetRoute() != pb.Route_ROUTE_IP_RELAY || bb.GetImCapacityBytes() == 0 || bb.GetImCapacityBytes() > 657 {
+		t.Fatalf("route %v, capacity %d", bb.GetRoute(), bb.GetImCapacityBytes())
+	}
 	if st, _ := a.c.GetStatus(ctx, &pb.GetStatusRequest{}); st.GetNetwork().GetBuddiesOnline() != 1 || st.GetNetwork().GetSessionsUp() == 0 {
 		t.Fatalf("status %v", st.GetNetwork())
 	}

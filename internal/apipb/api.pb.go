@@ -115,6 +115,58 @@ func (BuddyState) EnumDescriptor() ([]byte, []int) {
 	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{0}
 }
 
+type Route int32
+
+const (
+	Route_ROUTE_UNSPECIFIED Route = 0 // not reported (an older daemon)
+	Route_ROUTE_NONE        Route = 1 // no session up
+	Route_ROUTE_IP_DIRECT   Route = 2 // an IP session over a direct connection
+	Route_ROUTE_IP_RELAY    Route = 3 // an IP session through a circuit relay
+)
+
+// Enum value maps for Route.
+var (
+	Route_name = map[int32]string{
+		0: "ROUTE_UNSPECIFIED",
+		1: "ROUTE_NONE",
+		2: "ROUTE_IP_DIRECT",
+		3: "ROUTE_IP_RELAY",
+	}
+	Route_value = map[string]int32{
+		"ROUTE_UNSPECIFIED": 0,
+		"ROUTE_NONE":        1,
+		"ROUTE_IP_DIRECT":   2,
+		"ROUTE_IP_RELAY":    3,
+	}
+)
+
+func (x Route) Enum() *Route {
+	p := new(Route)
+	*p = x
+	return p
+}
+
+func (x Route) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Route) Descriptor() protoreflect.EnumDescriptor {
+	return file_openaim_api_v1_api_proto_enumTypes[1].Descriptor()
+}
+
+func (Route) Type() protoreflect.EnumType {
+	return &file_openaim_api_v1_api_proto_enumTypes[1]
+}
+
+func (x Route) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Route.Descriptor instead.
+func (Route) EnumDescriptor() ([]byte, []int) {
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{1}
+}
+
 type RequestState int32
 
 const (
@@ -154,11 +206,11 @@ func (x RequestState) String() string {
 }
 
 func (RequestState) Descriptor() protoreflect.EnumDescriptor {
-	return file_openaim_api_v1_api_proto_enumTypes[1].Descriptor()
+	return file_openaim_api_v1_api_proto_enumTypes[2].Descriptor()
 }
 
 func (RequestState) Type() protoreflect.EnumType {
-	return &file_openaim_api_v1_api_proto_enumTypes[1]
+	return &file_openaim_api_v1_api_proto_enumTypes[2]
 }
 
 func (x RequestState) Number() protoreflect.EnumNumber {
@@ -167,7 +219,7 @@ func (x RequestState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RequestState.Descriptor instead.
 func (RequestState) EnumDescriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{1}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{2}
 }
 
 type HandleStatus int32
@@ -209,11 +261,11 @@ func (x HandleStatus) String() string {
 }
 
 func (HandleStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_openaim_api_v1_api_proto_enumTypes[2].Descriptor()
+	return file_openaim_api_v1_api_proto_enumTypes[3].Descriptor()
 }
 
 func (HandleStatus) Type() protoreflect.EnumType {
-	return &file_openaim_api_v1_api_proto_enumTypes[2]
+	return &file_openaim_api_v1_api_proto_enumTypes[3]
 }
 
 func (x HandleStatus) Number() protoreflect.EnumNumber {
@@ -222,7 +274,7 @@ func (x HandleStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HandleStatus.Descriptor instead.
 func (HandleStatus) EnumDescriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{2}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{3}
 }
 
 type Direction int32
@@ -258,11 +310,11 @@ func (x Direction) String() string {
 }
 
 func (Direction) Descriptor() protoreflect.EnumDescriptor {
-	return file_openaim_api_v1_api_proto_enumTypes[3].Descriptor()
+	return file_openaim_api_v1_api_proto_enumTypes[4].Descriptor()
 }
 
 func (Direction) Type() protoreflect.EnumType {
-	return &file_openaim_api_v1_api_proto_enumTypes[3]
+	return &file_openaim_api_v1_api_proto_enumTypes[4]
 }
 
 func (x Direction) Number() protoreflect.EnumNumber {
@@ -271,7 +323,7 @@ func (x Direction) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Direction.Descriptor instead.
 func (Direction) EnumDescriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{3}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{4}
 }
 
 type DeliveryState int32
@@ -313,11 +365,11 @@ func (x DeliveryState) String() string {
 }
 
 func (DeliveryState) Descriptor() protoreflect.EnumDescriptor {
-	return file_openaim_api_v1_api_proto_enumTypes[4].Descriptor()
+	return file_openaim_api_v1_api_proto_enumTypes[5].Descriptor()
 }
 
 func (DeliveryState) Type() protoreflect.EnumType {
-	return &file_openaim_api_v1_api_proto_enumTypes[4]
+	return &file_openaim_api_v1_api_proto_enumTypes[5]
 }
 
 func (x DeliveryState) Number() protoreflect.EnumNumber {
@@ -326,7 +378,7 @@ func (x DeliveryState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeliveryState.Descriptor instead.
 func (DeliveryState) EnumDescriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{4}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{5}
 }
 
 type PresenceState int32
@@ -365,11 +417,11 @@ func (x PresenceState) String() string {
 }
 
 func (PresenceState) Descriptor() protoreflect.EnumDescriptor {
-	return file_openaim_api_v1_api_proto_enumTypes[5].Descriptor()
+	return file_openaim_api_v1_api_proto_enumTypes[6].Descriptor()
 }
 
 func (PresenceState) Type() protoreflect.EnumType {
-	return &file_openaim_api_v1_api_proto_enumTypes[5]
+	return &file_openaim_api_v1_api_proto_enumTypes[6]
 }
 
 func (x PresenceState) Number() protoreflect.EnumNumber {
@@ -378,7 +430,7 @@ func (x PresenceState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PresenceState.Descriptor instead.
 func (PresenceState) EnumDescriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{5}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{6}
 }
 
 type MetricType int32
@@ -417,11 +469,11 @@ func (x MetricType) String() string {
 }
 
 func (MetricType) Descriptor() protoreflect.EnumDescriptor {
-	return file_openaim_api_v1_api_proto_enumTypes[6].Descriptor()
+	return file_openaim_api_v1_api_proto_enumTypes[7].Descriptor()
 }
 
 func (MetricType) Type() protoreflect.EnumType {
-	return &file_openaim_api_v1_api_proto_enumTypes[6]
+	return &file_openaim_api_v1_api_proto_enumTypes[7]
 }
 
 func (x MetricType) Number() protoreflect.EnumNumber {
@@ -430,7 +482,7 @@ func (x MetricType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MetricType.Descriptor instead.
 func (MetricType) EnumDescriptor() ([]byte, []int) {
-	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{6}
+	return file_openaim_api_v1_api_proto_rawDescGZIP(), []int{7}
 }
 
 type GetStatusRequest struct {
@@ -952,6 +1004,22 @@ type Buddy struct {
 	RecoveryKey string `protobuf:"bytes,20,opt,name=recovery_key,json=recoveryKey,proto3" json:"recovery_key,omitempty"`
 	// Our latest request to them, if we sent one.
 	OutgoingRequest *OutgoingRequest `protobuf:"bytes,21,opt,name=outgoing_request,json=outgoingRequest,proto3" json:"outgoing_request,omitempty"`
+	// How a session with the buddy is up right now (design §7.2): NONE when
+	// none is (an IM then waits, or the router dials them first). It is a
+	// snapshot when the buddy was read; there is no event for a session
+	// moving from a relay to a direct connection.
+	Route Route `protobuf:"varint,22,opt,name=route,proto3,enum=openaim.api.v1.Route" json:"route,omitempty"`
+	// The most bytes of text (UTF-8, before compression) the buddy's next IM
+	// can carry, for a counter: the IM layout's capacity (im_fragment_bytes ×
+	// im_max_fragments) less the inner header, whose seq varint grows past
+	// seq 127. IMs are sealed in the mesh layout whatever the route, so a
+	// queued IM can take any route (design §8.3): 657 bytes, then 656. The
+	// first fragment carries im_fragment_bytes less the header (159 bytes),
+	// each later one im_fragment_bytes (166). 0 for a blocked buddy, who
+	// can't be messaged.
+	ImCapacityBytes uint32 `protobuf:"varint,23,opt,name=im_capacity_bytes,json=imCapacityBytes,proto3" json:"im_capacity_bytes,omitempty"`
+	ImFragmentBytes uint32 `protobuf:"varint,24,opt,name=im_fragment_bytes,json=imFragmentBytes,proto3" json:"im_fragment_bytes,omitempty"`
+	ImMaxFragments  uint32 `protobuf:"varint,25,opt,name=im_max_fragments,json=imMaxFragments,proto3" json:"im_max_fragments,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1131,6 +1199,34 @@ func (x *Buddy) GetOutgoingRequest() *OutgoingRequest {
 		return x.OutgoingRequest
 	}
 	return nil
+}
+
+func (x *Buddy) GetRoute() Route {
+	if x != nil {
+		return x.Route
+	}
+	return Route_ROUTE_UNSPECIFIED
+}
+
+func (x *Buddy) GetImCapacityBytes() uint32 {
+	if x != nil {
+		return x.ImCapacityBytes
+	}
+	return 0
+}
+
+func (x *Buddy) GetImFragmentBytes() uint32 {
+	if x != nil {
+		return x.ImFragmentBytes
+	}
+	return 0
+}
+
+func (x *Buddy) GetImMaxFragments() uint32 {
+	if x != nil {
+		return x.ImMaxFragments
+	}
+	return 0
 }
 
 // A buddy request we received. Repeat requests from the same key are
@@ -4064,7 +4160,7 @@ const file_openaim_api_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"pending_in\x18\x03 \x01(\rR\tpendingIn\x12\x1a\n" +
 	"\baccepted\x18\x04 \x01(\rR\baccepted\x12\x18\n" +
-	"\ablocked\x18\x05 \x01(\rR\ablocked\"\xc7\a\n" +
+	"\ablocked\x18\x05 \x01(\rR\ablocked\"\xf6\b\n" +
 	"\x05Buddy\x12!\n" +
 	"\fidentity_key\x18\x01 \x01(\tR\videntityKey\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x16\n" +
@@ -4087,7 +4183,11 @@ const file_openaim_api_v1_api_proto_rawDesc = "" +
 	"\arequest\x18\x12 \x01(\v2 .openaim.api.v1.BuddyRequestInfoR\arequest\x12!\n" +
 	"\foffered_name\x18\x13 \x01(\tR\vofferedName\x12!\n" +
 	"\frecovery_key\x18\x14 \x01(\tR\vrecoveryKey\x12J\n" +
-	"\x10outgoing_request\x18\x15 \x01(\v2\x1f.openaim.api.v1.OutgoingRequestR\x0foutgoingRequest\"\xaa\x02\n" +
+	"\x10outgoing_request\x18\x15 \x01(\v2\x1f.openaim.api.v1.OutgoingRequestR\x0foutgoingRequest\x12+\n" +
+	"\x05route\x18\x16 \x01(\x0e2\x15.openaim.api.v1.RouteR\x05route\x12*\n" +
+	"\x11im_capacity_bytes\x18\x17 \x01(\rR\x0fimCapacityBytes\x12*\n" +
+	"\x11im_fragment_bytes\x18\x18 \x01(\rR\x0fimFragmentBytes\x12(\n" +
+	"\x10im_max_fragments\x18\x19 \x01(\rR\x0eimMaxFragments\"\xaa\x02\n" +
 	"\x10BuddyRequestInfo\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12\x1a\n" +
 	"\bgreeting\x18\x02 \x01(\tR\bgreeting\x12F\n" +
@@ -4285,7 +4385,13 @@ const file_openaim_api_v1_api_proto_rawDesc = "" +
 	"\x17BUDDY_STATE_PENDING_OUT\x10\x01\x12\x1a\n" +
 	"\x16BUDDY_STATE_PENDING_IN\x10\x02\x12\x18\n" +
 	"\x14BUDDY_STATE_ACCEPTED\x10\x03\x12\x17\n" +
-	"\x13BUDDY_STATE_BLOCKED\x10\x04*\x95\x01\n" +
+	"\x13BUDDY_STATE_BLOCKED\x10\x04*W\n" +
+	"\x05Route\x12\x15\n" +
+	"\x11ROUTE_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"ROUTE_NONE\x10\x01\x12\x13\n" +
+	"\x0fROUTE_IP_DIRECT\x10\x02\x12\x12\n" +
+	"\x0eROUTE_IP_RELAY\x10\x03*\x95\x01\n" +
 	"\fRequestState\x12\x1d\n" +
 	"\x19REQUEST_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14REQUEST_STATE_QUEUED\x10\x01\x12\x16\n" +
@@ -4358,185 +4464,187 @@ func file_openaim_api_v1_api_proto_rawDescGZIP() []byte {
 	return file_openaim_api_v1_api_proto_rawDescData
 }
 
-var file_openaim_api_v1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_openaim_api_v1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
 var file_openaim_api_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_openaim_api_v1_api_proto_goTypes = []any{
 	(BuddyState)(0),                 // 0: openaim.api.v1.BuddyState
-	(RequestState)(0),               // 1: openaim.api.v1.RequestState
-	(HandleStatus)(0),               // 2: openaim.api.v1.HandleStatus
-	(Direction)(0),                  // 3: openaim.api.v1.Direction
-	(DeliveryState)(0),              // 4: openaim.api.v1.DeliveryState
-	(PresenceState)(0),              // 5: openaim.api.v1.PresenceState
-	(MetricType)(0),                 // 6: openaim.api.v1.MetricType
-	(*GetStatusRequest)(nil),        // 7: openaim.api.v1.GetStatusRequest
-	(*Status)(nil),                  // 8: openaim.api.v1.Status
-	(*NetworkStatus)(nil),           // 9: openaim.api.v1.NetworkStatus
-	(*RelayStatus)(nil),             // 10: openaim.api.v1.RelayStatus
-	(*BuddyCounts)(nil),             // 11: openaim.api.v1.BuddyCounts
-	(*Buddy)(nil),                   // 12: openaim.api.v1.Buddy
-	(*BuddyRequestInfo)(nil),        // 13: openaim.api.v1.BuddyRequestInfo
-	(*OutgoingRequest)(nil),         // 14: openaim.api.v1.OutgoingRequest
-	(*ListBuddiesRequest)(nil),      // 15: openaim.api.v1.ListBuddiesRequest
-	(*ListBuddiesResponse)(nil),     // 16: openaim.api.v1.ListBuddiesResponse
-	(*AddBuddyRequest)(nil),         // 17: openaim.api.v1.AddBuddyRequest
-	(*CreateInviteRequest)(nil),     // 18: openaim.api.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),    // 19: openaim.api.v1.CreateInviteResponse
-	(*AcceptBuddyRequest)(nil),      // 20: openaim.api.v1.AcceptBuddyRequest
-	(*DeclineBuddyRequest)(nil),     // 21: openaim.api.v1.DeclineBuddyRequest
-	(*DeclineBuddyResponse)(nil),    // 22: openaim.api.v1.DeclineBuddyResponse
-	(*BlockBuddyRequest)(nil),       // 23: openaim.api.v1.BlockBuddyRequest
-	(*UnblockBuddyRequest)(nil),     // 24: openaim.api.v1.UnblockBuddyRequest
-	(*ResendRequestRequest)(nil),    // 25: openaim.api.v1.ResendRequestRequest
-	(*SetBuddyLabelsRequest)(nil),   // 26: openaim.api.v1.SetBuddyLabelsRequest
-	(*RemoveBuddyRequest)(nil),      // 27: openaim.api.v1.RemoveBuddyRequest
-	(*RemoveBuddyResponse)(nil),     // 28: openaim.api.v1.RemoveBuddyResponse
-	(*SetBuddyVerifiedRequest)(nil), // 29: openaim.api.v1.SetBuddyVerifiedRequest
-	(*GetSafetyNumberRequest)(nil),  // 30: openaim.api.v1.GetSafetyNumberRequest
-	(*SafetyNumber)(nil),            // 31: openaim.api.v1.SafetyNumber
-	(*CheckHandleRequest)(nil),      // 32: openaim.api.v1.CheckHandleRequest
-	(*SetBuddyHandleRequest)(nil),   // 33: openaim.api.v1.SetBuddyHandleRequest
-	(*CheckHandleResponse)(nil),     // 34: openaim.api.v1.CheckHandleResponse
-	(*SendIMRequest)(nil),           // 35: openaim.api.v1.SendIMRequest
-	(*SendIMResponse)(nil),          // 36: openaim.api.v1.SendIMResponse
-	(*Message)(nil),                 // 37: openaim.api.v1.Message
-	(*MessageUpdate)(nil),           // 38: openaim.api.v1.MessageUpdate
-	(*HistoryRequest)(nil),          // 39: openaim.api.v1.HistoryRequest
-	(*HistoryResponse)(nil),         // 40: openaim.api.v1.HistoryResponse
-	(*Presence)(nil),                // 41: openaim.api.v1.Presence
-	(*SetPresenceRequest)(nil),      // 42: openaim.api.v1.SetPresenceRequest
-	(*ActivityRequest)(nil),         // 43: openaim.api.v1.ActivityRequest
-	(*ActivityResponse)(nil),        // 44: openaim.api.v1.ActivityResponse
-	(*SubscribeEventsRequest)(nil),  // 45: openaim.api.v1.SubscribeEventsRequest
-	(*Event)(nil),                   // 46: openaim.api.v1.Event
-	(*BuddyPresence)(nil),           // 47: openaim.api.v1.BuddyPresence
-	(*Ready)(nil),                   // 48: openaim.api.v1.Ready
-	(*ExportBackupRequest)(nil),     // 49: openaim.api.v1.ExportBackupRequest
-	(*ExportBackupResponse)(nil),    // 50: openaim.api.v1.ExportBackupResponse
-	(*ShutdownRequest)(nil),         // 51: openaim.api.v1.ShutdownRequest
-	(*ShutdownResponse)(nil),        // 52: openaim.api.v1.ShutdownResponse
-	(*GetMetricsRequest)(nil),       // 53: openaim.api.v1.GetMetricsRequest
-	(*Metrics)(nil),                 // 54: openaim.api.v1.Metrics
-	(*MetricFamily)(nil),            // 55: openaim.api.v1.MetricFamily
-	(*MetricLabel)(nil),             // 56: openaim.api.v1.MetricLabel
-	(*MetricSeries)(nil),            // 57: openaim.api.v1.MetricSeries
-	(*MetricSummary)(nil),           // 58: openaim.api.v1.MetricSummary
-	(*MetricBucket)(nil),            // 59: openaim.api.v1.MetricBucket
-	(*timestamppb.Timestamp)(nil),   // 60: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),     // 61: google.protobuf.Duration
+	(Route)(0),                      // 1: openaim.api.v1.Route
+	(RequestState)(0),               // 2: openaim.api.v1.RequestState
+	(HandleStatus)(0),               // 3: openaim.api.v1.HandleStatus
+	(Direction)(0),                  // 4: openaim.api.v1.Direction
+	(DeliveryState)(0),              // 5: openaim.api.v1.DeliveryState
+	(PresenceState)(0),              // 6: openaim.api.v1.PresenceState
+	(MetricType)(0),                 // 7: openaim.api.v1.MetricType
+	(*GetStatusRequest)(nil),        // 8: openaim.api.v1.GetStatusRequest
+	(*Status)(nil),                  // 9: openaim.api.v1.Status
+	(*NetworkStatus)(nil),           // 10: openaim.api.v1.NetworkStatus
+	(*RelayStatus)(nil),             // 11: openaim.api.v1.RelayStatus
+	(*BuddyCounts)(nil),             // 12: openaim.api.v1.BuddyCounts
+	(*Buddy)(nil),                   // 13: openaim.api.v1.Buddy
+	(*BuddyRequestInfo)(nil),        // 14: openaim.api.v1.BuddyRequestInfo
+	(*OutgoingRequest)(nil),         // 15: openaim.api.v1.OutgoingRequest
+	(*ListBuddiesRequest)(nil),      // 16: openaim.api.v1.ListBuddiesRequest
+	(*ListBuddiesResponse)(nil),     // 17: openaim.api.v1.ListBuddiesResponse
+	(*AddBuddyRequest)(nil),         // 18: openaim.api.v1.AddBuddyRequest
+	(*CreateInviteRequest)(nil),     // 19: openaim.api.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),    // 20: openaim.api.v1.CreateInviteResponse
+	(*AcceptBuddyRequest)(nil),      // 21: openaim.api.v1.AcceptBuddyRequest
+	(*DeclineBuddyRequest)(nil),     // 22: openaim.api.v1.DeclineBuddyRequest
+	(*DeclineBuddyResponse)(nil),    // 23: openaim.api.v1.DeclineBuddyResponse
+	(*BlockBuddyRequest)(nil),       // 24: openaim.api.v1.BlockBuddyRequest
+	(*UnblockBuddyRequest)(nil),     // 25: openaim.api.v1.UnblockBuddyRequest
+	(*ResendRequestRequest)(nil),    // 26: openaim.api.v1.ResendRequestRequest
+	(*SetBuddyLabelsRequest)(nil),   // 27: openaim.api.v1.SetBuddyLabelsRequest
+	(*RemoveBuddyRequest)(nil),      // 28: openaim.api.v1.RemoveBuddyRequest
+	(*RemoveBuddyResponse)(nil),     // 29: openaim.api.v1.RemoveBuddyResponse
+	(*SetBuddyVerifiedRequest)(nil), // 30: openaim.api.v1.SetBuddyVerifiedRequest
+	(*GetSafetyNumberRequest)(nil),  // 31: openaim.api.v1.GetSafetyNumberRequest
+	(*SafetyNumber)(nil),            // 32: openaim.api.v1.SafetyNumber
+	(*CheckHandleRequest)(nil),      // 33: openaim.api.v1.CheckHandleRequest
+	(*SetBuddyHandleRequest)(nil),   // 34: openaim.api.v1.SetBuddyHandleRequest
+	(*CheckHandleResponse)(nil),     // 35: openaim.api.v1.CheckHandleResponse
+	(*SendIMRequest)(nil),           // 36: openaim.api.v1.SendIMRequest
+	(*SendIMResponse)(nil),          // 37: openaim.api.v1.SendIMResponse
+	(*Message)(nil),                 // 38: openaim.api.v1.Message
+	(*MessageUpdate)(nil),           // 39: openaim.api.v1.MessageUpdate
+	(*HistoryRequest)(nil),          // 40: openaim.api.v1.HistoryRequest
+	(*HistoryResponse)(nil),         // 41: openaim.api.v1.HistoryResponse
+	(*Presence)(nil),                // 42: openaim.api.v1.Presence
+	(*SetPresenceRequest)(nil),      // 43: openaim.api.v1.SetPresenceRequest
+	(*ActivityRequest)(nil),         // 44: openaim.api.v1.ActivityRequest
+	(*ActivityResponse)(nil),        // 45: openaim.api.v1.ActivityResponse
+	(*SubscribeEventsRequest)(nil),  // 46: openaim.api.v1.SubscribeEventsRequest
+	(*Event)(nil),                   // 47: openaim.api.v1.Event
+	(*BuddyPresence)(nil),           // 48: openaim.api.v1.BuddyPresence
+	(*Ready)(nil),                   // 49: openaim.api.v1.Ready
+	(*ExportBackupRequest)(nil),     // 50: openaim.api.v1.ExportBackupRequest
+	(*ExportBackupResponse)(nil),    // 51: openaim.api.v1.ExportBackupResponse
+	(*ShutdownRequest)(nil),         // 52: openaim.api.v1.ShutdownRequest
+	(*ShutdownResponse)(nil),        // 53: openaim.api.v1.ShutdownResponse
+	(*GetMetricsRequest)(nil),       // 54: openaim.api.v1.GetMetricsRequest
+	(*Metrics)(nil),                 // 55: openaim.api.v1.Metrics
+	(*MetricFamily)(nil),            // 56: openaim.api.v1.MetricFamily
+	(*MetricLabel)(nil),             // 57: openaim.api.v1.MetricLabel
+	(*MetricSeries)(nil),            // 58: openaim.api.v1.MetricSeries
+	(*MetricSummary)(nil),           // 59: openaim.api.v1.MetricSummary
+	(*MetricBucket)(nil),            // 60: openaim.api.v1.MetricBucket
+	(*timestamppb.Timestamp)(nil),   // 61: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),     // 62: google.protobuf.Duration
 }
 var file_openaim_api_v1_api_proto_depIdxs = []int32{
-	60, // 0: openaim.api.v1.Status.started_at:type_name -> google.protobuf.Timestamp
-	61, // 1: openaim.api.v1.Status.uptime:type_name -> google.protobuf.Duration
-	11, // 2: openaim.api.v1.Status.buddies:type_name -> openaim.api.v1.BuddyCounts
-	41, // 3: openaim.api.v1.Status.presence:type_name -> openaim.api.v1.Presence
-	9,  // 4: openaim.api.v1.Status.network:type_name -> openaim.api.v1.NetworkStatus
-	10, // 5: openaim.api.v1.NetworkStatus.relays:type_name -> openaim.api.v1.RelayStatus
-	60, // 6: openaim.api.v1.RelayStatus.last_attempt:type_name -> google.protobuf.Timestamp
-	60, // 7: openaim.api.v1.RelayStatus.expires:type_name -> google.protobuf.Timestamp
+	61, // 0: openaim.api.v1.Status.started_at:type_name -> google.protobuf.Timestamp
+	62, // 1: openaim.api.v1.Status.uptime:type_name -> google.protobuf.Duration
+	12, // 2: openaim.api.v1.Status.buddies:type_name -> openaim.api.v1.BuddyCounts
+	42, // 3: openaim.api.v1.Status.presence:type_name -> openaim.api.v1.Presence
+	10, // 4: openaim.api.v1.Status.network:type_name -> openaim.api.v1.NetworkStatus
+	11, // 5: openaim.api.v1.NetworkStatus.relays:type_name -> openaim.api.v1.RelayStatus
+	61, // 6: openaim.api.v1.RelayStatus.last_attempt:type_name -> google.protobuf.Timestamp
+	61, // 7: openaim.api.v1.RelayStatus.expires:type_name -> google.protobuf.Timestamp
 	0,  // 8: openaim.api.v1.Buddy.state:type_name -> openaim.api.v1.BuddyState
-	60, // 9: openaim.api.v1.Buddy.added_at:type_name -> google.protobuf.Timestamp
-	41, // 10: openaim.api.v1.Buddy.presence:type_name -> openaim.api.v1.Presence
-	2,  // 11: openaim.api.v1.Buddy.handle_status:type_name -> openaim.api.v1.HandleStatus
-	2,  // 12: openaim.api.v1.Buddy.handle_last_result:type_name -> openaim.api.v1.HandleStatus
-	60, // 13: openaim.api.v1.Buddy.handle_checked_at:type_name -> google.protobuf.Timestamp
-	60, // 14: openaim.api.v1.Buddy.handle_next_check_at:type_name -> google.protobuf.Timestamp
-	13, // 15: openaim.api.v1.Buddy.request:type_name -> openaim.api.v1.BuddyRequestInfo
-	14, // 16: openaim.api.v1.Buddy.outgoing_request:type_name -> openaim.api.v1.OutgoingRequest
-	60, // 17: openaim.api.v1.BuddyRequestInfo.first_received_at:type_name -> google.protobuf.Timestamp
-	60, // 18: openaim.api.v1.BuddyRequestInfo.last_received_at:type_name -> google.protobuf.Timestamp
-	60, // 19: openaim.api.v1.BuddyRequestInfo.sent_at:type_name -> google.protobuf.Timestamp
-	1,  // 20: openaim.api.v1.OutgoingRequest.state:type_name -> openaim.api.v1.RequestState
-	60, // 21: openaim.api.v1.OutgoingRequest.created_at:type_name -> google.protobuf.Timestamp
-	60, // 22: openaim.api.v1.OutgoingRequest.last_attempt_at:type_name -> google.protobuf.Timestamp
-	12, // 23: openaim.api.v1.ListBuddiesResponse.buddies:type_name -> openaim.api.v1.Buddy
-	12, // 24: openaim.api.v1.RemoveBuddyResponse.buddy:type_name -> openaim.api.v1.Buddy
-	12, // 25: openaim.api.v1.SafetyNumber.buddy:type_name -> openaim.api.v1.Buddy
-	12, // 26: openaim.api.v1.CheckHandleResponse.buddy:type_name -> openaim.api.v1.Buddy
-	2,  // 27: openaim.api.v1.CheckHandleResponse.result:type_name -> openaim.api.v1.HandleStatus
-	37, // 28: openaim.api.v1.SendIMResponse.message:type_name -> openaim.api.v1.Message
-	3,  // 29: openaim.api.v1.Message.direction:type_name -> openaim.api.v1.Direction
-	60, // 30: openaim.api.v1.Message.sent_at:type_name -> google.protobuf.Timestamp
-	60, // 31: openaim.api.v1.Message.received_at:type_name -> google.protobuf.Timestamp
-	4,  // 32: openaim.api.v1.Message.delivery:type_name -> openaim.api.v1.DeliveryState
-	4,  // 33: openaim.api.v1.MessageUpdate.delivery:type_name -> openaim.api.v1.DeliveryState
-	37, // 34: openaim.api.v1.HistoryResponse.messages:type_name -> openaim.api.v1.Message
-	5,  // 35: openaim.api.v1.Presence.state:type_name -> openaim.api.v1.PresenceState
-	60, // 36: openaim.api.v1.Presence.since:type_name -> google.protobuf.Timestamp
-	5,  // 37: openaim.api.v1.SetPresenceRequest.state:type_name -> openaim.api.v1.PresenceState
-	60, // 38: openaim.api.v1.ActivityRequest.at:type_name -> google.protobuf.Timestamp
-	60, // 39: openaim.api.v1.Event.time:type_name -> google.protobuf.Timestamp
-	48, // 40: openaim.api.v1.Event.ready:type_name -> openaim.api.v1.Ready
-	12, // 41: openaim.api.v1.Event.buddy_added:type_name -> openaim.api.v1.Buddy
-	12, // 42: openaim.api.v1.Event.buddy_changed:type_name -> openaim.api.v1.Buddy
-	12, // 43: openaim.api.v1.Event.buddy_removed:type_name -> openaim.api.v1.Buddy
-	37, // 44: openaim.api.v1.Event.message_queued:type_name -> openaim.api.v1.Message
-	37, // 45: openaim.api.v1.Event.message_received:type_name -> openaim.api.v1.Message
-	41, // 46: openaim.api.v1.Event.presence_changed:type_name -> openaim.api.v1.Presence
-	12, // 47: openaim.api.v1.Event.buddy_handle_warning:type_name -> openaim.api.v1.Buddy
-	12, // 48: openaim.api.v1.Event.buddy_request:type_name -> openaim.api.v1.Buddy
-	47, // 49: openaim.api.v1.Event.buddy_presence:type_name -> openaim.api.v1.BuddyPresence
-	38, // 50: openaim.api.v1.Event.message_updated:type_name -> openaim.api.v1.MessageUpdate
-	12, // 51: openaim.api.v1.BuddyPresence.buddy:type_name -> openaim.api.v1.Buddy
-	5,  // 52: openaim.api.v1.BuddyPresence.from:type_name -> openaim.api.v1.PresenceState
-	5,  // 53: openaim.api.v1.BuddyPresence.to:type_name -> openaim.api.v1.PresenceState
-	60, // 54: openaim.api.v1.Metrics.taken_at:type_name -> google.protobuf.Timestamp
-	55, // 55: openaim.api.v1.Metrics.families:type_name -> openaim.api.v1.MetricFamily
-	6,  // 56: openaim.api.v1.MetricFamily.type:type_name -> openaim.api.v1.MetricType
-	57, // 57: openaim.api.v1.MetricFamily.series:type_name -> openaim.api.v1.MetricSeries
-	56, // 58: openaim.api.v1.MetricSeries.labels:type_name -> openaim.api.v1.MetricLabel
-	58, // 59: openaim.api.v1.MetricSeries.summary:type_name -> openaim.api.v1.MetricSummary
-	59, // 60: openaim.api.v1.MetricSummary.buckets:type_name -> openaim.api.v1.MetricBucket
-	7,  // 61: openaim.api.v1.Daemon.GetStatus:input_type -> openaim.api.v1.GetStatusRequest
-	15, // 62: openaim.api.v1.Daemon.ListBuddies:input_type -> openaim.api.v1.ListBuddiesRequest
-	17, // 63: openaim.api.v1.Daemon.AddBuddy:input_type -> openaim.api.v1.AddBuddyRequest
-	18, // 64: openaim.api.v1.Daemon.CreateInvite:input_type -> openaim.api.v1.CreateInviteRequest
-	20, // 65: openaim.api.v1.Daemon.AcceptBuddy:input_type -> openaim.api.v1.AcceptBuddyRequest
-	21, // 66: openaim.api.v1.Daemon.DeclineBuddy:input_type -> openaim.api.v1.DeclineBuddyRequest
-	23, // 67: openaim.api.v1.Daemon.BlockBuddy:input_type -> openaim.api.v1.BlockBuddyRequest
-	24, // 68: openaim.api.v1.Daemon.UnblockBuddy:input_type -> openaim.api.v1.UnblockBuddyRequest
-	25, // 69: openaim.api.v1.Daemon.ResendRequest:input_type -> openaim.api.v1.ResendRequestRequest
-	26, // 70: openaim.api.v1.Daemon.SetBuddyLabels:input_type -> openaim.api.v1.SetBuddyLabelsRequest
-	27, // 71: openaim.api.v1.Daemon.RemoveBuddy:input_type -> openaim.api.v1.RemoveBuddyRequest
-	29, // 72: openaim.api.v1.Daemon.SetBuddyVerified:input_type -> openaim.api.v1.SetBuddyVerifiedRequest
-	30, // 73: openaim.api.v1.Daemon.GetSafetyNumber:input_type -> openaim.api.v1.GetSafetyNumberRequest
-	32, // 74: openaim.api.v1.Daemon.CheckHandle:input_type -> openaim.api.v1.CheckHandleRequest
-	33, // 75: openaim.api.v1.Daemon.SetBuddyHandle:input_type -> openaim.api.v1.SetBuddyHandleRequest
-	35, // 76: openaim.api.v1.Daemon.SendIM:input_type -> openaim.api.v1.SendIMRequest
-	39, // 77: openaim.api.v1.Daemon.History:input_type -> openaim.api.v1.HistoryRequest
-	42, // 78: openaim.api.v1.Daemon.SetPresence:input_type -> openaim.api.v1.SetPresenceRequest
-	43, // 79: openaim.api.v1.Daemon.Activity:input_type -> openaim.api.v1.ActivityRequest
-	45, // 80: openaim.api.v1.Daemon.SubscribeEvents:input_type -> openaim.api.v1.SubscribeEventsRequest
-	49, // 81: openaim.api.v1.Daemon.ExportBackup:input_type -> openaim.api.v1.ExportBackupRequest
-	51, // 82: openaim.api.v1.Daemon.Shutdown:input_type -> openaim.api.v1.ShutdownRequest
-	53, // 83: openaim.api.v1.Daemon.GetMetrics:input_type -> openaim.api.v1.GetMetricsRequest
-	8,  // 84: openaim.api.v1.Daemon.GetStatus:output_type -> openaim.api.v1.Status
-	16, // 85: openaim.api.v1.Daemon.ListBuddies:output_type -> openaim.api.v1.ListBuddiesResponse
-	12, // 86: openaim.api.v1.Daemon.AddBuddy:output_type -> openaim.api.v1.Buddy
-	19, // 87: openaim.api.v1.Daemon.CreateInvite:output_type -> openaim.api.v1.CreateInviteResponse
-	12, // 88: openaim.api.v1.Daemon.AcceptBuddy:output_type -> openaim.api.v1.Buddy
-	22, // 89: openaim.api.v1.Daemon.DeclineBuddy:output_type -> openaim.api.v1.DeclineBuddyResponse
-	12, // 90: openaim.api.v1.Daemon.BlockBuddy:output_type -> openaim.api.v1.Buddy
-	12, // 91: openaim.api.v1.Daemon.UnblockBuddy:output_type -> openaim.api.v1.Buddy
-	12, // 92: openaim.api.v1.Daemon.ResendRequest:output_type -> openaim.api.v1.Buddy
-	12, // 93: openaim.api.v1.Daemon.SetBuddyLabels:output_type -> openaim.api.v1.Buddy
-	28, // 94: openaim.api.v1.Daemon.RemoveBuddy:output_type -> openaim.api.v1.RemoveBuddyResponse
-	12, // 95: openaim.api.v1.Daemon.SetBuddyVerified:output_type -> openaim.api.v1.Buddy
-	31, // 96: openaim.api.v1.Daemon.GetSafetyNumber:output_type -> openaim.api.v1.SafetyNumber
-	34, // 97: openaim.api.v1.Daemon.CheckHandle:output_type -> openaim.api.v1.CheckHandleResponse
-	12, // 98: openaim.api.v1.Daemon.SetBuddyHandle:output_type -> openaim.api.v1.Buddy
-	36, // 99: openaim.api.v1.Daemon.SendIM:output_type -> openaim.api.v1.SendIMResponse
-	40, // 100: openaim.api.v1.Daemon.History:output_type -> openaim.api.v1.HistoryResponse
-	41, // 101: openaim.api.v1.Daemon.SetPresence:output_type -> openaim.api.v1.Presence
-	44, // 102: openaim.api.v1.Daemon.Activity:output_type -> openaim.api.v1.ActivityResponse
-	46, // 103: openaim.api.v1.Daemon.SubscribeEvents:output_type -> openaim.api.v1.Event
-	50, // 104: openaim.api.v1.Daemon.ExportBackup:output_type -> openaim.api.v1.ExportBackupResponse
-	52, // 105: openaim.api.v1.Daemon.Shutdown:output_type -> openaim.api.v1.ShutdownResponse
-	54, // 106: openaim.api.v1.Daemon.GetMetrics:output_type -> openaim.api.v1.Metrics
-	84, // [84:107] is the sub-list for method output_type
-	61, // [61:84] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	61, // 9: openaim.api.v1.Buddy.added_at:type_name -> google.protobuf.Timestamp
+	42, // 10: openaim.api.v1.Buddy.presence:type_name -> openaim.api.v1.Presence
+	3,  // 11: openaim.api.v1.Buddy.handle_status:type_name -> openaim.api.v1.HandleStatus
+	3,  // 12: openaim.api.v1.Buddy.handle_last_result:type_name -> openaim.api.v1.HandleStatus
+	61, // 13: openaim.api.v1.Buddy.handle_checked_at:type_name -> google.protobuf.Timestamp
+	61, // 14: openaim.api.v1.Buddy.handle_next_check_at:type_name -> google.protobuf.Timestamp
+	14, // 15: openaim.api.v1.Buddy.request:type_name -> openaim.api.v1.BuddyRequestInfo
+	15, // 16: openaim.api.v1.Buddy.outgoing_request:type_name -> openaim.api.v1.OutgoingRequest
+	1,  // 17: openaim.api.v1.Buddy.route:type_name -> openaim.api.v1.Route
+	61, // 18: openaim.api.v1.BuddyRequestInfo.first_received_at:type_name -> google.protobuf.Timestamp
+	61, // 19: openaim.api.v1.BuddyRequestInfo.last_received_at:type_name -> google.protobuf.Timestamp
+	61, // 20: openaim.api.v1.BuddyRequestInfo.sent_at:type_name -> google.protobuf.Timestamp
+	2,  // 21: openaim.api.v1.OutgoingRequest.state:type_name -> openaim.api.v1.RequestState
+	61, // 22: openaim.api.v1.OutgoingRequest.created_at:type_name -> google.protobuf.Timestamp
+	61, // 23: openaim.api.v1.OutgoingRequest.last_attempt_at:type_name -> google.protobuf.Timestamp
+	13, // 24: openaim.api.v1.ListBuddiesResponse.buddies:type_name -> openaim.api.v1.Buddy
+	13, // 25: openaim.api.v1.RemoveBuddyResponse.buddy:type_name -> openaim.api.v1.Buddy
+	13, // 26: openaim.api.v1.SafetyNumber.buddy:type_name -> openaim.api.v1.Buddy
+	13, // 27: openaim.api.v1.CheckHandleResponse.buddy:type_name -> openaim.api.v1.Buddy
+	3,  // 28: openaim.api.v1.CheckHandleResponse.result:type_name -> openaim.api.v1.HandleStatus
+	38, // 29: openaim.api.v1.SendIMResponse.message:type_name -> openaim.api.v1.Message
+	4,  // 30: openaim.api.v1.Message.direction:type_name -> openaim.api.v1.Direction
+	61, // 31: openaim.api.v1.Message.sent_at:type_name -> google.protobuf.Timestamp
+	61, // 32: openaim.api.v1.Message.received_at:type_name -> google.protobuf.Timestamp
+	5,  // 33: openaim.api.v1.Message.delivery:type_name -> openaim.api.v1.DeliveryState
+	5,  // 34: openaim.api.v1.MessageUpdate.delivery:type_name -> openaim.api.v1.DeliveryState
+	38, // 35: openaim.api.v1.HistoryResponse.messages:type_name -> openaim.api.v1.Message
+	6,  // 36: openaim.api.v1.Presence.state:type_name -> openaim.api.v1.PresenceState
+	61, // 37: openaim.api.v1.Presence.since:type_name -> google.protobuf.Timestamp
+	6,  // 38: openaim.api.v1.SetPresenceRequest.state:type_name -> openaim.api.v1.PresenceState
+	61, // 39: openaim.api.v1.ActivityRequest.at:type_name -> google.protobuf.Timestamp
+	61, // 40: openaim.api.v1.Event.time:type_name -> google.protobuf.Timestamp
+	49, // 41: openaim.api.v1.Event.ready:type_name -> openaim.api.v1.Ready
+	13, // 42: openaim.api.v1.Event.buddy_added:type_name -> openaim.api.v1.Buddy
+	13, // 43: openaim.api.v1.Event.buddy_changed:type_name -> openaim.api.v1.Buddy
+	13, // 44: openaim.api.v1.Event.buddy_removed:type_name -> openaim.api.v1.Buddy
+	38, // 45: openaim.api.v1.Event.message_queued:type_name -> openaim.api.v1.Message
+	38, // 46: openaim.api.v1.Event.message_received:type_name -> openaim.api.v1.Message
+	42, // 47: openaim.api.v1.Event.presence_changed:type_name -> openaim.api.v1.Presence
+	13, // 48: openaim.api.v1.Event.buddy_handle_warning:type_name -> openaim.api.v1.Buddy
+	13, // 49: openaim.api.v1.Event.buddy_request:type_name -> openaim.api.v1.Buddy
+	48, // 50: openaim.api.v1.Event.buddy_presence:type_name -> openaim.api.v1.BuddyPresence
+	39, // 51: openaim.api.v1.Event.message_updated:type_name -> openaim.api.v1.MessageUpdate
+	13, // 52: openaim.api.v1.BuddyPresence.buddy:type_name -> openaim.api.v1.Buddy
+	6,  // 53: openaim.api.v1.BuddyPresence.from:type_name -> openaim.api.v1.PresenceState
+	6,  // 54: openaim.api.v1.BuddyPresence.to:type_name -> openaim.api.v1.PresenceState
+	61, // 55: openaim.api.v1.Metrics.taken_at:type_name -> google.protobuf.Timestamp
+	56, // 56: openaim.api.v1.Metrics.families:type_name -> openaim.api.v1.MetricFamily
+	7,  // 57: openaim.api.v1.MetricFamily.type:type_name -> openaim.api.v1.MetricType
+	58, // 58: openaim.api.v1.MetricFamily.series:type_name -> openaim.api.v1.MetricSeries
+	57, // 59: openaim.api.v1.MetricSeries.labels:type_name -> openaim.api.v1.MetricLabel
+	59, // 60: openaim.api.v1.MetricSeries.summary:type_name -> openaim.api.v1.MetricSummary
+	60, // 61: openaim.api.v1.MetricSummary.buckets:type_name -> openaim.api.v1.MetricBucket
+	8,  // 62: openaim.api.v1.Daemon.GetStatus:input_type -> openaim.api.v1.GetStatusRequest
+	16, // 63: openaim.api.v1.Daemon.ListBuddies:input_type -> openaim.api.v1.ListBuddiesRequest
+	18, // 64: openaim.api.v1.Daemon.AddBuddy:input_type -> openaim.api.v1.AddBuddyRequest
+	19, // 65: openaim.api.v1.Daemon.CreateInvite:input_type -> openaim.api.v1.CreateInviteRequest
+	21, // 66: openaim.api.v1.Daemon.AcceptBuddy:input_type -> openaim.api.v1.AcceptBuddyRequest
+	22, // 67: openaim.api.v1.Daemon.DeclineBuddy:input_type -> openaim.api.v1.DeclineBuddyRequest
+	24, // 68: openaim.api.v1.Daemon.BlockBuddy:input_type -> openaim.api.v1.BlockBuddyRequest
+	25, // 69: openaim.api.v1.Daemon.UnblockBuddy:input_type -> openaim.api.v1.UnblockBuddyRequest
+	26, // 70: openaim.api.v1.Daemon.ResendRequest:input_type -> openaim.api.v1.ResendRequestRequest
+	27, // 71: openaim.api.v1.Daemon.SetBuddyLabels:input_type -> openaim.api.v1.SetBuddyLabelsRequest
+	28, // 72: openaim.api.v1.Daemon.RemoveBuddy:input_type -> openaim.api.v1.RemoveBuddyRequest
+	30, // 73: openaim.api.v1.Daemon.SetBuddyVerified:input_type -> openaim.api.v1.SetBuddyVerifiedRequest
+	31, // 74: openaim.api.v1.Daemon.GetSafetyNumber:input_type -> openaim.api.v1.GetSafetyNumberRequest
+	33, // 75: openaim.api.v1.Daemon.CheckHandle:input_type -> openaim.api.v1.CheckHandleRequest
+	34, // 76: openaim.api.v1.Daemon.SetBuddyHandle:input_type -> openaim.api.v1.SetBuddyHandleRequest
+	36, // 77: openaim.api.v1.Daemon.SendIM:input_type -> openaim.api.v1.SendIMRequest
+	40, // 78: openaim.api.v1.Daemon.History:input_type -> openaim.api.v1.HistoryRequest
+	43, // 79: openaim.api.v1.Daemon.SetPresence:input_type -> openaim.api.v1.SetPresenceRequest
+	44, // 80: openaim.api.v1.Daemon.Activity:input_type -> openaim.api.v1.ActivityRequest
+	46, // 81: openaim.api.v1.Daemon.SubscribeEvents:input_type -> openaim.api.v1.SubscribeEventsRequest
+	50, // 82: openaim.api.v1.Daemon.ExportBackup:input_type -> openaim.api.v1.ExportBackupRequest
+	52, // 83: openaim.api.v1.Daemon.Shutdown:input_type -> openaim.api.v1.ShutdownRequest
+	54, // 84: openaim.api.v1.Daemon.GetMetrics:input_type -> openaim.api.v1.GetMetricsRequest
+	9,  // 85: openaim.api.v1.Daemon.GetStatus:output_type -> openaim.api.v1.Status
+	17, // 86: openaim.api.v1.Daemon.ListBuddies:output_type -> openaim.api.v1.ListBuddiesResponse
+	13, // 87: openaim.api.v1.Daemon.AddBuddy:output_type -> openaim.api.v1.Buddy
+	20, // 88: openaim.api.v1.Daemon.CreateInvite:output_type -> openaim.api.v1.CreateInviteResponse
+	13, // 89: openaim.api.v1.Daemon.AcceptBuddy:output_type -> openaim.api.v1.Buddy
+	23, // 90: openaim.api.v1.Daemon.DeclineBuddy:output_type -> openaim.api.v1.DeclineBuddyResponse
+	13, // 91: openaim.api.v1.Daemon.BlockBuddy:output_type -> openaim.api.v1.Buddy
+	13, // 92: openaim.api.v1.Daemon.UnblockBuddy:output_type -> openaim.api.v1.Buddy
+	13, // 93: openaim.api.v1.Daemon.ResendRequest:output_type -> openaim.api.v1.Buddy
+	13, // 94: openaim.api.v1.Daemon.SetBuddyLabels:output_type -> openaim.api.v1.Buddy
+	29, // 95: openaim.api.v1.Daemon.RemoveBuddy:output_type -> openaim.api.v1.RemoveBuddyResponse
+	13, // 96: openaim.api.v1.Daemon.SetBuddyVerified:output_type -> openaim.api.v1.Buddy
+	32, // 97: openaim.api.v1.Daemon.GetSafetyNumber:output_type -> openaim.api.v1.SafetyNumber
+	35, // 98: openaim.api.v1.Daemon.CheckHandle:output_type -> openaim.api.v1.CheckHandleResponse
+	13, // 99: openaim.api.v1.Daemon.SetBuddyHandle:output_type -> openaim.api.v1.Buddy
+	37, // 100: openaim.api.v1.Daemon.SendIM:output_type -> openaim.api.v1.SendIMResponse
+	41, // 101: openaim.api.v1.Daemon.History:output_type -> openaim.api.v1.HistoryResponse
+	42, // 102: openaim.api.v1.Daemon.SetPresence:output_type -> openaim.api.v1.Presence
+	45, // 103: openaim.api.v1.Daemon.Activity:output_type -> openaim.api.v1.ActivityResponse
+	47, // 104: openaim.api.v1.Daemon.SubscribeEvents:output_type -> openaim.api.v1.Event
+	51, // 105: openaim.api.v1.Daemon.ExportBackup:output_type -> openaim.api.v1.ExportBackupResponse
+	53, // 106: openaim.api.v1.Daemon.Shutdown:output_type -> openaim.api.v1.ShutdownResponse
+	55, // 107: openaim.api.v1.Daemon.GetMetrics:output_type -> openaim.api.v1.Metrics
+	85, // [85:108] is the sub-list for method output_type
+	62, // [62:85] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_openaim_api_v1_api_proto_init() }
@@ -4563,7 +4671,7 @@ func file_openaim_api_v1_api_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_openaim_api_v1_api_proto_rawDesc), len(file_openaim_api_v1_api_proto_rawDesc)),
-			NumEnums:      7,
+			NumEnums:      8,
 			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   1,

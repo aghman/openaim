@@ -36,6 +36,9 @@ type Buddy struct {
 	// (unblocking returns it there); "" otherwise, and for buddies blocked
 	// before migration 0006.
 	BlockedFrom BuddyState
+	// SendSeq is the last seq used on frames we sealed to the buddy (0:
+	// none yet); the next is SendSeq+1. Read only: Enqueue allocates.
+	SendSeq uint64
 }
 
 // ErrDuplicate is returned when adding a buddy whose key is already stored.
@@ -66,14 +69,14 @@ func (s *Store) AddBuddy(ctx context.Context, b Buddy) (int64, error) {
 	return res.LastInsertId()
 }
 
-const buddyCols = "id, ed_key, handle, petname, group_name, state, verified, recovery_key, added_at, blocked_from"
+const buddyCols = "id, ed_key, handle, petname, group_name, state, verified, recovery_key, added_at, blocked_from, send_seq"
 
 func scanBuddy(row interface{ Scan(...any) error }) (Buddy, error) {
 	var b Buddy
 	var key, rk []byte
 	var handle, petname, from sql.NullString
 	var added int64
-	if err := row.Scan(&b.ID, &key, &handle, &petname, &b.Group, &b.State, &b.Verified, &rk, &added, &from); err != nil {
+	if err := row.Scan(&b.ID, &key, &handle, &petname, &b.Group, &b.State, &b.Verified, &rk, &added, &from, &b.SendSeq); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return b, ErrNotFound
 		}

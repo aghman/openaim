@@ -285,6 +285,9 @@ func (m *Model) rowLine(r row, selected bool, width int) string {
 	if n := buddyNotes(b); n != "" {
 		text += " " + t.render(t.dim, n)
 	}
+	if r := routeBadge(b); r != "" && !isOffline(b) {
+		text += " " + t.render(t.dim, r)
+	}
 	if n := m.unread[b.GetIdentityKey()]; n > 0 {
 		text += " " + t.render(t.warn, fmt.Sprintf("[%d new]", n))
 	}

@@ -84,7 +84,9 @@ bin/openaim tui --embedded    # no daemon running? run one inside the TUI while 
 The buddy list (left) shows your groups with who is on, then an Offline group; groups collapse with
 Space or ←/→. The IM window (right) shows the history with `[queued]`/`[sent]`/`[delivered]`/`[failed]` marks and
 a byte counter for the mesh route ("159 bytes left (1/4)": 159 B in the first fragment, 166 B in each
-later one, up to 4 = 657 B). Contacts whose safety number you haven't checked are italic, with a ⚠ badge
+later one, up to 4 = 657 B; a byte less once the conversation's seq passes 127, as the daemon reports per
+buddy). Buddies with an IP session up show 🌐 (direct) or 🌐 relay, as `openaim buddies` does in its ROUTE
+column. Contacts whose safety number you haven't checked are italic, with a ⚠ badge
 and their key ID. Keys: Tab switch, Enter open/send, Ctrl+N new IM, Ctrl+A away/back, Ctrl+B add
 buddy, `v` verify, `x` remove, F1 or `?` help, Ctrl+C quit. If the daemon stops, the TUI says so and
 reconnects by itself. Without `--embedded` it asks before starting a daemon; the passphrase then comes from

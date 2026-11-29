@@ -42,6 +42,44 @@ type Message struct {
 // (design §8.3).
 const SendLayout = frame.LayoutMesh
 
+// IMCapacity is the most bytes of text an IM sealed with seq carries in
+// SendLayout: the layout's capacity less the inner header, whose seq
+// varint takes a byte more past 127, 16383, ... A buddy's next IM gets at
+// least store.Buddy.SendSeq+1 (other content shares the counter).
+func IMCapacity(seq uint64) int {
+	return SendLayout.MaxInner() - len(frame.Inner{Type: frame.IM, Seq: seq}.Marshal())
+}
+
+// Route is how a session with a buddy is up right now.
+type Route int
+
+const (
+	RouteNone     Route = iota // no session up
+	RouteIPDirect              // an IP session over a direct connection
+	RouteIPRelay               // an IP session through a circuit relay
+)
+
+// BuddyRoute is b's route now: the IP session the router would use, if it
+// is up, and whether it runs through a relay. RouteNone offline.
+func (n *Node) BuddyRoute(b store.Buddy) Route {
+	s := n.net
+	if s == nil {
+		return RouteNone
+	}
+	r, ok := s.rch.IPRoute(b.ID, n.now())
+	if !ok {
+		return RouteNone
+	}
+	ps, ok := s.sess.Peer(r.Peer)
+	switch {
+	case !ok || !ps.Up:
+		return RouteNone
+	case ps.Relayed:
+		return RouteIPRelay
+	}
+	return RouteIPDirect
+}
+
 // SendIM checks text, seals it once as an IM to the buddy, and queues it
 // (design §8.2). The seq is allocated in the same transaction that stores the
 // frames. Blocked buddies can't be messaged. With a network the router sends
@@ -67,15 +105,16 @@ func (n *Node) SendIM(ctx context.Context, sel, text string) (Message, error) {
 	n.writeMu.Lock()
 	defer n.writeMu.Unlock()
 	var sentAt time.Time
+	usedSeq := b.SendSeq + 1
 	out, err := n.store.Enqueue(ctx, b.ID, func(seq uint64) (*frame.Sealed, frame.ContentType, error) {
-		sentAt = n.now()
+		sentAt, usedSeq = n.now(), seq
 		in := frame.Inner{Type: frame.IM, Flags: frame.FlagAckRequested, Time: frame.Timestamp(sentAt), Seq: seq, Body: []byte(text)}
 		s, err := frame.Seal(k, k.Tag(frame.Day(sentAt)), SendLayout, in.Marshal())
 		return s, frame.IM, err
 	})
 	if errors.Is(err, frame.ErrTooLarge) {
-		return Message{}, fmt.Errorf("%w: IM of %d bytes is too long to send (the mesh layout carries about %d)",
-			ErrInvalid, len(text), SendLayout.MaxInner()-7)
+		return Message{}, fmt.Errorf("%w: IM of %d bytes is too long to send (the mesh layout carries %d)",
+			ErrInvalid, len(text), IMCapacity(usedSeq))
 	} else if errors.Is(err, store.ErrNotFound) {
 		return Message{}, fmt.Errorf("%w: %s", ErrUnknownBuddy, b.Key.KeyID()) // removed meanwhile
 	} else if err != nil {

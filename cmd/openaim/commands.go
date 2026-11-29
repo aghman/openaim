@@ -141,7 +141,9 @@ var cmdBuddies = &command{
 	name: "buddies", summary: "list buddies by group",
 	help: `Columns: group, name (petname, else short handle, else key ID), handle if
 any buddy has one, key ID, state, whether you verified the safety number,
-and presence. Unverified buddies are marked; compare with "openaim verify".
+presence, and, when a session with any buddy is up, its route: "direct"
+or "relay" (an IP session over a direct connection or through a circuit
+relay), "-" for none. Unverified buddies are marked; compare with "openaim verify".
 A handle that no longer proves the buddy's key is marked "⚠ moved" or
 "⚠ unverified" and listed under the table; "openaim check-handle" checks
 it again.
@@ -163,9 +165,10 @@ it again.
 				fmt.Fprintln(cl.e.stdout, "No buddies yet. Add one with: openaim add <identity-key | invite-link | handle>")
 				return nil
 			}
-			handles := false
+			handles, routes := false, false
 			for _, b := range bs {
 				handles = handles || b.GetHandle() != ""
+				routes = routes || routeName(b.GetRoute()) != ""
 			}
 			t := &table{}
 			head := []cell{{text: "GROUP"}, {text: "NAME"}}
@@ -173,6 +176,9 @@ it again.
 				head = append(head, cell{text: "HANDLE"})
 			}
 			head = append(head, cell{text: "KEY ID"}, cell{text: "STATE"}, cell{text: "VERIFIED"}, cell{text: "PRESENCE"})
+			if routes {
+				head = append(head, cell{text: "ROUTE"})
+			}
 			for i := range head {
 				head[i].color = bold
 			}
@@ -206,6 +212,13 @@ it again.
 				}
 				row = append(row, cell{text: clean(b.GetKeyId())}, state, verified,
 					cell{text: presenceName(b.GetPresence().GetState()), color: dimIfOffline(b.GetPresence())})
+				if routes {
+					rt := cell{text: routeName(b.GetRoute())}
+					if rt.text == "" {
+						rt = cell{text: "-", color: dim}
+					}
+					row = append(row, rt)
+				}
 				t.row(row...)
 			}
 			t.write(cl.e.stdout, cl.style())
@@ -238,6 +251,17 @@ it again.
 			return nil
 		}
 	},
+}
+
+// routeName is "direct" or "relay" for a buddy with a session up, else "".
+func routeName(r pb.Route) string {
+	switch r {
+	case pb.Route_ROUTE_IP_DIRECT:
+		return "direct"
+	case pb.Route_ROUTE_IP_RELAY:
+		return "relay"
+	}
+	return ""
 }
 
 func dimIfOffline(p *pb.Presence) string {
