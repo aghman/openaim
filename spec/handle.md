@@ -90,6 +90,13 @@ Handle lookups never use the operating system's resolver. They go over **DNS-ove
 
 - The query is a standard DNS message: one question `(_openaim.<handle>., TXT, IN)`, RD set, **ID 0** (RFC 8484 §4.1). It is sent
   as an HTTP `POST` with `Content-Type` and `Accept` set to `application/dns-message`.
+- **Padding.** The query carries one EDNS(0) `OPT` record (RFC 6891: owner `.`, version 0, DO clear, advertised payload size
+  16384, the response limit below) holding a single **Padding** option (RFC 7830, code 12) of zero octets. The padding brings the
+  whole DNS message to a multiple of **128 bytes**, the block-length strategy RFC 8467 §4.1 recommends for queries; when the
+  message is already a multiple, the option is present and empty. HTTPS hides the query's content but not its size, and without
+  padding the size gives away the length of the handle being looked up to anyone watching the connection. Every DoH query is
+  padded this way, including §5's address lookups. Handles of 1 to 244 bytes then fall into three query sizes (128, 256 and 384
+  bytes).
 - The response must have HTTP status 200 and `Content-Type: application/dns-message`, and the body is at most **16 KiB**.
   Each query has a **5 second** time limit.
 - The DNS message must be a response (QR set) with ID 0, opcode 0 and TC clear, and must have exactly one question equal to the
@@ -98,7 +105,8 @@ Handle lookups never use the operating system's resolver. They go over **DNS-ove
   anything malformed, is a **resolver failure**.
 - Answers of class IN at the question name are used. If the answer section has a `CNAME` chain from the question name, it is
   followed for at most 8 steps and the records at its end are used. Other answer records, and the authority and additional
-  sections, are ignored.
+  sections, are ignored. That includes the response's own `OPT` record: resolvers may pad responses (RFC 8467 recommends
+  468-byte blocks), and the padding counts toward the 16 KiB limit but is otherwise not looked at.
 
 ### 4.3 Picking the record
 

@@ -240,19 +240,52 @@ func readCapped(r io.Reader, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// buildQuery packs a recursive query for name (with its trailing dot). The
-// ID is 0, as RFC 8484 §4.1 recommends: HTTPS already pairs the response
-// with the request.
+// Query padding (RFC 7830, with the block-length strategy of RFC 8467
+// §4.1): every query carries an EDNS(0) OPT record whose Padding option
+// brings the whole message to a multiple of queryPadBlock bytes, so its
+// size doesn't give away the length of the name being looked up.
+const (
+	queryPadBlock = 128
+	// ednsPayload is the response size advertised in the OPT record. Over
+	// HTTPS it shouldn't limit anything (RFC 8484 §5); it states what we
+	// accept, so a resolver that does honour it never truncates an answer
+	// we would have taken.
+	ednsPayload = MaxDoHResponse
+	// optPadding is the EDNS(0) Padding option code (RFC 7830 §4).
+	optPadding = 12
+)
+
+// buildQuery packs a recursive query for name (with its trailing dot),
+// padded to a multiple of queryPadBlock bytes. The ID is 0, as RFC 8484
+// §4.1 recommends: HTTPS already pairs the response with the request.
 func buildQuery(name string, t dnsmessage.Type) ([]byte, error) {
 	n, err := dnsmessage.NewName(name)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSyntax, err)
 	}
-	m := dnsmessage.Message{
-		Header:    dnsmessage.Header{RecursionDesired: true},
-		Questions: []dnsmessage.Question{{Name: n, Type: t, Class: dnsmessage.ClassINET}},
+	var opt dnsmessage.ResourceHeader
+	if err := opt.SetEDNS0(ednsPayload, dnsmessage.RCodeSuccess, false); err != nil {
+		return nil, err
 	}
-	return m.Pack()
+	optRR := &dnsmessage.OPTResource{Options: []dnsmessage.Option{{Code: optPadding}}}
+	m := dnsmessage.Message{
+		Header:      dnsmessage.Header{RecursionDesired: true},
+		Questions:   []dnsmessage.Question{{Name: n, Type: t, Class: dnsmessage.ClassINET}},
+		Additionals: []dnsmessage.Resource{{Header: opt, Body: optRR}},
+	}
+	// Pack once with an empty Padding option to learn the unpadded size,
+	// then fill the option with zero octets (RFC 7830 §4) up to the block.
+	b, err := m.Pack()
+	if err != nil {
+		return nil, err
+	}
+	if extra := (queryPadBlock - len(b)%queryPadBlock) % queryPadBlock; extra > 0 {
+		optRR.Options[0].Data = make([]byte, extra)
+		if b, err = m.Pack(); err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
 }
 
 // txtCandidates returns the v1 handle records among the TXT answers for

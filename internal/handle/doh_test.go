@@ -3,6 +3,7 @@ package handle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -33,21 +34,101 @@ func dohServer(t *testing.T, answer answerFunc) *httptest.Server {
 			http.Error(w, "bad query", http.StatusBadRequest)
 			return
 		}
+		if err := checkPadded(body); err != nil {
+			t.Errorf("query: %v", err)
+		}
 		rcode, ans := answer(m.Questions[0])
 		resp := dnsmessage.Message{
 			Header:    dnsmessage.Header{ID: m.ID, Response: true, RecursionDesired: true, RecursionAvailable: true, RCode: rcode},
 			Questions: m.Questions,
 			Answers:   ans,
 		}
-		b, err := resp.Pack()
-		if err != nil {
-			t.Errorf("pack: %v", err)
-		}
+		// Answer padded as RFC 8467 §4.1 recommends for responses, so every
+		// test also checks that padded responses are accepted.
+		b := packPadded(t, resp, 468)
 		w.Header().Set("Content-Type", dnsMessageType)
 		w.Write(b)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// checkPadded reports whether q is a query padded per RFC 8467: an EDNS(0)
+// OPT record with one zero-filled Padding option, the whole message a
+// multiple of the block size.
+func checkPadded(q []byte) error {
+	if len(q)%queryPadBlock != 0 {
+		return fmt.Errorf("%d bytes, not a multiple of %d", len(q), queryPadBlock)
+	}
+	var m dnsmessage.Message
+	if err := m.Unpack(q); err != nil {
+		return err
+	}
+	if len(m.Additionals) != 1 {
+		return fmt.Errorf("%d additional records, want the OPT record alone", len(m.Additionals))
+	}
+	opt, ok := m.Additionals[0].Body.(*dnsmessage.OPTResource)
+	h := m.Additionals[0].Header
+	switch {
+	case !ok || h.Name.String() != ".":
+		return fmt.Errorf("additional record is %v at %v, want OPT at the root", h.Type, h.Name)
+	case h.Class != ednsPayload || h.TTL != 0:
+		return fmt.Errorf("OPT payload %d, TTL %#x", h.Class, h.TTL)
+	case len(opt.Options) != 1 || opt.Options[0].Code != optPadding:
+		return fmt.Errorf("OPT options %v, want just Padding", opt.Options)
+	}
+	for _, b := range opt.Options[0].Data {
+		if b != 0 {
+			return errors.New("padding octets are not zero")
+		}
+	}
+	return nil
+}
+
+// packPadded packs m with an OPT record padding it to a multiple of block.
+func packPadded(t testing.TB, m dnsmessage.Message, block int) []byte {
+	t.Helper()
+	var h dnsmessage.ResourceHeader
+	if err := h.SetEDNS0(1232, dnsmessage.RCodeSuccess, false); err != nil {
+		t.Fatal(err)
+	}
+	opt := &dnsmessage.OPTResource{Options: []dnsmessage.Option{{Code: optPadding}}}
+	m.Additionals = append(m.Additionals, dnsmessage.Resource{Header: h, Body: opt})
+	b, err := m.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt.Options[0].Data = make([]byte, (block-len(b)%block)%block)
+	if b, err = m.Pack(); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestQueryPadding(t *testing.T) {
+	sizes := map[int]bool{}
+	for n := 1; n <= MaxLen; n++ {
+		// A name of n bytes in labels of up to 63.
+		h := strings.Repeat("a", n)
+		for i := MaxLabelLen; i < len(h); i += MaxLabelLen + 1 {
+			h = h[:i] + "." + h[i+1:]
+		}
+		h = strings.TrimSuffix(h, ".")
+		for _, ty := range []dnsmessage.Type{dnsmessage.TypeTXT, dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+			q, err := buildQuery(recordPrefix+h+".", ty)
+			if err != nil {
+				t.Fatalf("%d-byte handle: %v", n, err)
+			}
+			if err := checkPadded(q); err != nil {
+				t.Fatalf("%d-byte handle, %v query: %v", n, ty, err)
+			}
+			sizes[len(q)] = true
+		}
+	}
+	// 1 to MaxLen bytes of name fall in very few size classes.
+	if len(sizes) > 3 {
+		t.Errorf("queries come in %d sizes: %v", len(sizes), sizes)
+	}
 }
 
 func rr(name string, body dnsmessage.ResourceBody) dnsmessage.Resource {
@@ -316,6 +397,11 @@ func TestParseAnswer(t *testing.T) {
 	if _, err := txtCandidates(packResponse(t, ok, q, upper), aliceTXT); err != nil {
 		t.Fatalf("uppercase owner: %v", err)
 	}
+	// An OPT record with padding in the additional section is ignored.
+	padded := packPadded(t, dnsmessage.Message{Header: ok, Questions: q, Answers: []dnsmessage.Resource{ans}}, 468)
+	if got, err := txtCandidates(padded, aliceTXT); err != nil || len(got) != 1 || len(padded) != 468 {
+		t.Fatalf("padded response (%d bytes): %v %v", len(padded), got, err)
+	}
 
 	otherQ := []dnsmessage.Question{{Name: dnsmessage.MustNewName("_openaim.bob.example.com."), Type: dnsmessage.TypeTXT, Class: dnsmessage.ClassINET}}
 	aQ := []dnsmessage.Question{{Name: q[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}
@@ -356,6 +442,7 @@ func FuzzParseAnswer(f *testing.F) {
 		rr(aliceTXT, &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("x.example.")}),
 		rr("x.example.", txt("v=oa1; k=x"))))
 	f.Add(packResponse(f, dnsmessage.Header{Response: true, RCode: dnsmessage.RCodeNameError}, q))
+	f.Add(packPadded(f, dnsmessage.Message{Header: ok, Questions: q, Answers: []dnsmessage.Resource{rr(aliceTXT, txt("v=oa1; k=x"))}}, 468))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, msg []byte) {
 		texts, err := txtCandidates(msg, aliceTXT)
