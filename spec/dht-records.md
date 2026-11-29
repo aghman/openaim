@@ -44,10 +44,15 @@ key, and the signature verifies under Go `crypto/ed25519` rules.
 value, so every node picks the same record whatever order it sees them in. Invalid values are never picked. A put
 whose value loses against the one a node already stores is refused by that node.
 
-**`seq`:** publishers use the signing time in Unix milliseconds. That needs no stored counter across restarts, and it
-reveals nothing a storer doesn't already learn from when the put arrives. It must **not** be a per-user counter, which
-would link one user's records for different buddies. A publisher whose clock jumps far ahead locks itself out of that
-key until the key changes the next day.
+**`seq`:** publishers use the signing time in Unix milliseconds, raised to one more than the last `seq` they used for
+the same key if that is higher: `seq = max(now_ms, last_seq + 1)`. The time reveals nothing a storer doesn't already
+learn from when the put arrives. `last_seq` is per key, and should be persisted (see §Publishing) so that a restart with
+the clock stepped back still signs a higher `seq` than the records it already put. Without that, a publisher restarted
+with its clock behind its last put has its new records refused (§Selection) until its clock catches up or the key
+changes the next day. `seq` must **not** be a per-user counter, which would link one user's records for different
+buddies; a per-key one links nothing, since each key is already one buddy's for one day. A publisher whose clock jumps
+far ahead and that doesn't persist `last_seq` locks itself out of that key until the key changes the next day; one
+that persists it keeps counting from the high value.
 
 
 ## Rendezvous derivation
@@ -98,8 +103,8 @@ records under it at most, so the chance is about `q² / 2^193` ≈ 2^-183. The c
 
 So `seq` may repeat without any harm to confidentiality or integrity. Two different records with one `seq` are only
 a freshness problem: §Selection picks the bytewise-greater value on every node, which may be the older locator.
-Publishers therefore use `seq = max(now_ms, last_seq + 1)` per key within a process, and a record from before a
-restart is at least a millisecond older than one after it unless the clock went backward.
+Publishers therefore use `seq = max(now_ms, last_seq + 1)` per key, as above. Within a process that always gives a new
+`seq`; across a restart it does when `last_seq` was persisted, and otherwise unless the clock went backward.
 
 ### Locator
 
@@ -135,9 +140,25 @@ It (re)publishes a record:
   host generation starts with an empty datastore), except in the hour before its day ends;
 - after a failed put, after 1 minute, doubling to at most 30 minutes.
 
-Puts are rate-limited: at most 4 in flight and at least 200 ms between starts, so 100 buddies take about 20 seconds.
-That's roughly 3 puts per buddy per day (the prepublish, one refresh, one rotation), so 300 small puts for 100 buddies.
-A removed buddy's records are no longer published, so the ex-buddy, who still knows `K`, stops finding new ones.
+**Spread.** A record that becomes due isn't put at once: it waits a uniformly random delay in [0, 3 min), drawn for
+that record from a CSPRNG. So the puts that follow a start, a rotation or an address change reach the DHT spread over
+3 minutes instead of as one burst, refreshes and retries inherit the spread, and two of a publisher's puts close
+together in time say less about being the same publisher's (see §What each party learns). The window is below the
+5-minute rotation grace, so every record names the new peer ID before the old host retires, and a buddy who finds the
+old record meanwhile still reaches us there. The cost is that a buddy who isn't connected finds our new location up to
+3 minutes later. That is why there's a fast path: for a buddy we're actively trying to reach (a message is queued for
+them, or a lookup of them is running), the publisher's `Hurry(buddy)` puts their records at once, for the next 3
+minutes. A buddy who is connected learns a new peer ID over presence anyway.
+
+Puts are also rate-limited: at most 4 in flight and at least 200 ms between starts, so 100 buddies take at least 20
+seconds. That's roughly 3 puts per buddy per day (the prepublish, one refresh, one rotation), so 300 small puts for 100
+buddies. A removed buddy's records are no longer published, so the ex-buddy, who still knows `K`, stops finding new
+ones.
+
+**Persisted `seq`.** `rendezvous.PublisherOptions.Seqs` takes a `SeqStore` (`LastSeq(key)`, `SaveSeq(key, day, seq)`):
+the publisher reads a key's last `seq` before its first put under that key in a process, and saves each new `seq`
+before the put. An entry can be forgotten two days after its day. If the store fails, the put goes ahead anyway (being
+findable matters more than the tie-break) and the error is reported in the `PublishEvent`.
 
 ## Lookup
 
@@ -164,11 +185,32 @@ older than yesterday, is never used, so replaying a stale record achieves nothin
   can't read it (AEAD), forge or alter it (signature), or move it to another key or `seq` (key hash, AD).
 
 What they learn **from the network, not from the record**, is the peer ID and IP address of whoever puts or gets a
-key. A node that stores A's record for B sees A's current peer ID put it and B's current peer ID get it, and so
-learns that those two network identities are buddies that day, though not who they are. All of one publisher's puts
-come from one peer ID, in a burst after each rotation, so a node holding several of A's records can tell they're A's
-that day. A Sybil adversary with many DHT nodes sees this for many pairs. v1 doesn't hide it; publishing and looking
-up through relays or other hosts would.
+key. This is the residual leak of v1, and the record format can't fix it:
+
+- **Pairs.** A node that stores A's record for B sees A's current peer ID put it and B's current peer ID get it, so it
+  learns that those two network identities are buddies that day, though not who they are. Rotation (a new peer ID
+  every day) limits this to a day per peer ID, but the IP address often stays the same across rotations, so a node
+  that sees both days' puts and gets from the same IPs can link the days too.
+- **One publisher's records.** All of one publisher's puts come from one peer ID. A node that stores several of A's
+  records (Kademlia puts each on the ~20 nodes closest to its key, so a node is chosen for a key at random, and one
+  node holds a few of a publisher's records only if the network is small or it runs many nodes) sees the same peer ID
+  put them, and learns how many buddies, roughly, that peer ID publishes for. Spreading the puts over 3 minutes
+  (§Publishing) takes away the timing signal, the burst right after a rotation, that would otherwise group puts
+  arriving from different peer IDs or through different relays; it doesn't hide the source peer ID itself.
+- **Lookups** are the same: a getter's peer ID and IP are visible to the nodes it asks, and the keys it asks for, a
+  few per buddy per lookup round, are grouped by that peer ID.
+- **Sybils.** An adversary running many DHT nodes is close to many keys and sees all of this for many pairs. The
+  self-certifying records stop it from forging or reading anything, not from watching who talks to whom.
+
+Mitigations in v1 are cheap ones: rotation, the spread, padding, and per-pair, per-day keys. Larger ones are future
+work:
+
+- **Put and get through relays, or through separate short-lived hosts** (a fresh peer ID per put, or per few puts,
+  that holds no session and dies afterwards), so storers see a relay's or a throwaway host's identity instead of ours.
+  Against an adversary that also watches the relay, or sees our IP behind the throwaway hosts, this needs Tor or a VPN
+  (design §10.3).
+- **Cover traffic**: dummy puts and gets under random keys, so the number of keys per peer ID says less.
+- **Delegated publishing**: a buddy or a trusted always-on node puts our records for us.
 
 **The buddy** learns the publisher's current peer ID and addresses, LAN and relay addresses included. That's the
 point, and presence messages tell them the same thing. A buddy learns nothing about the publisher's other buddies:

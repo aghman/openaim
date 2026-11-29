@@ -218,7 +218,7 @@ func TestPublisherRateLimit(t *testing.T) {
 	var me self
 	me.set(testPeer(t, 1), nil)
 	var ev events
-	p := newTestPublisher(t, PublisherOptions{Store: d, Self: me.get, Clock: clk, PutInterval: time.Second, OnPublish: ev.add})
+	p := newTestPublisher(t, PublisherOptions{Store: d, Self: me.get, Clock: clk, PutInterval: time.Second, Spread: -1, OnPublish: ev.add})
 	for b := byte(0xB0); b < 0xB3; b++ {
 		ab, _ := newPair(t, 0xA1, b)
 		p.SetPair(ab)
