@@ -32,6 +32,14 @@ A rotation is a handover, not a restart:
 
 `Close` closes every generation at once, without a grace period.
 
+Between rotations the current host's addresses can still change: it learns an address of its own
+(`EvtLocalAddressesUpdated`), or a relay reservation succeeds only after the switch (it timed out during step 1) or
+is lost. `Node.SubscribeAddrs` subscribers get an `AddrChange` with the addresses `Node.Addrs` reports then, only
+when they differ from what subscribers last heard (in the `HostChange` or an earlier `AddrChange`), and never for a
+host that isn't current. HostChanges and AddrChanges are delivered one at a time, in order, so nothing about an
+older host follows a newer host's `HostChange`. The rendezvous publisher republishes on both, and the daemon
+announces its REACH to buddies with a route on both (address changes are collected for a second first).
+
 ## Sessions (`ip.Sessions`, `/openaim/msg/1`)
 
 `ip.NewSessions(node, opts)` runs `/openaim/msg/1` (design §6.1) on a `Node`: long-lived streams of

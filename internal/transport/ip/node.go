@@ -8,9 +8,11 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -121,6 +123,22 @@ type HostChange struct {
 // AddrInfo is the new host's peer ID and addresses.
 func (c HostChange) AddrInfo() peer.AddrInfo { return peer.AddrInfo{ID: c.ID, Addrs: c.Addrs} }
 
+// AddrChange describes a change of the current host's addresses between
+// rotations: it learned or lost an address of its own
+// (EvtLocalAddressesUpdated), or gained or lost a relay reservation, e.g.
+// one that only succeeded after the rotation that made the host current. A
+// rotation itself is a HostChange, not an AddrChange.
+type AddrChange struct {
+	Generation uint64
+	ID         peer.ID
+	// Addrs are the host's addresses now, as Node.Addrs reports them.
+	Addrs []ma.Multiaddr
+	At    time.Time
+}
+
+// AddrInfo is the host's peer ID and its addresses now.
+func (c AddrChange) AddrInfo() peer.AddrInfo { return peer.AddrInfo{ID: c.ID, Addrs: c.Addrs} }
+
 // AttachFunc starts something on a host, e.g. a DHT instance. ctx bounds the
 // start-up only. The returned stop (which may be nil) is called when that
 // host retires, before it closes.
@@ -156,12 +174,20 @@ type Node struct {
 	atts    []*attachment // under rotMu
 	nextAtt int
 
+	// notifyMu orders notifications: a rotation's HostChange and the
+	// current host's AddrChanges are delivered under it, one at a time, so
+	// no subscriber hears an older host's addresses after a newer one's.
+	// Lock order: rotMu, notifyMu, mu.
+	notifyMu  sync.Mutex
+	lastAddrs []ma.Multiaddr // what subscribers last heard; under notifyMu
+
 	mu       sync.RWMutex
 	cur      *generation
 	gens     []*generation // live hosts, oldest first; includes cur
 	change   HostChange
 	handlers map[protocol.ID]network.StreamHandler
 	subs     map[int]func(HostChange)
+	addrSubs map[int]func(AddrChange)
 	nextSub  int
 }
 
@@ -179,6 +205,7 @@ type generation struct {
 	stops   map[int]func() // attachment id → stop; under Node.rotMu
 	order   []int          // attachment ids in start order
 	retired bool           // under Node.rotMu
+	gone    atomic.Bool    // retired, readable without rotMu
 
 	rmu      sync.Mutex
 	circuits map[peer.ID][]ma.Multiaddr // relays with a live reservation
@@ -213,6 +240,7 @@ func NewNode(o NodeOptions) (*Node, error) {
 		resch:    make(chan struct{}, 1),
 		handlers: map[protocol.ID]network.StreamHandler{},
 		subs:     map[int]func(HostChange){},
+		addrSubs: map[int]func(AddrChange){},
 	}
 	if n.clock == nil {
 		n.clock = realClock{}
@@ -326,6 +354,53 @@ func (n *Node) Subscribe(fn func(HostChange)) (cancel func()) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		delete(n.subs, id)
+	}
+}
+
+// SubscribeAddrs calls fn after every change of the current host's
+// addresses between rotations (see AddrChange), in order, from the goroutine
+// that noticed it. Changes that leave Addrs as subscribers last heard them,
+// in a HostChange or an AddrChange, are not reported. fn must not block for
+// long or call Rotate, Attach or Close. Use Subscribe for rotations, and
+// Addrs for the addresses at subscription time. cancel stops further calls.
+func (n *Node) SubscribeAddrs(fn func(AddrChange)) (cancel func()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	id := n.nextSub
+	n.nextSub++
+	n.addrSubs[id] = fn
+	return func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		delete(n.addrSubs, id)
+	}
+}
+
+// addrsChanged tells AddrChange subscribers g's addresses if g is current
+// and they differ from what subscribers last heard.
+func (n *Node) addrsChanged(g *generation) {
+	n.notifyMu.Lock()
+	defer n.notifyMu.Unlock()
+	n.mu.RLock()
+	cur := n.cur
+	n.mu.RUnlock()
+	if cur != g || g.gone.Load() {
+		return // not current yet (its HostChange will carry them), or gone
+	}
+	addrs := g.addrs()
+	if slices.EqualFunc(addrs, n.lastAddrs, ma.Multiaddr.Equal) {
+		return
+	}
+	n.lastAddrs = addrs
+	change := AddrChange{Generation: g.seq, ID: g.h.ID(), Addrs: addrs, At: n.clock.Now()}
+	n.mu.RLock()
+	subs := make([]func(AddrChange), 0, len(n.addrSubs))
+	for _, id := range slices.Sorted(maps.Keys(n.addrSubs)) {
+		subs = append(subs, n.addrSubs[id])
+	}
+	n.mu.RUnlock()
+	for _, fn := range subs {
+		fn(change)
 	}
 }
 
@@ -472,6 +547,7 @@ func (n *Node) rotate(ctx context.Context, reason string) error {
 	if err != nil {
 		return err
 	}
+	n.notifyMu.Lock()
 	change := HostChange{
 		Generation: g.seq,
 		Host:       g.h,
@@ -491,9 +567,14 @@ func (n *Node) rotate(ctx context.Context, reason string) error {
 		subs = append(subs, n.subs[id])
 	}
 	n.mu.Unlock()
+	n.lastAddrs = change.Addrs
 	for _, fn := range subs {
 		fn(change)
 	}
+	n.notifyMu.Unlock()
+	// In case the addresses moved between reading them and becoming
+	// current; normally a no-op.
+	n.addrsChanged(g)
 	if old != nil {
 		n.retireAfterGrace(old)
 	}
@@ -543,6 +624,7 @@ func (n *Node) startGeneration(ctx context.Context) (_ *generation, err error) {
 		}
 	}()
 
+	n.watchAddrs(g)
 	n.startReservations(ctx, g)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -591,6 +673,7 @@ func (n *Node) startReservations(ctx context.Context, g *generation) {
 					n.opts.OnReservation(g.seq, relay.ID, e)
 				}
 				once.Do(first.Done)
+				n.addrsChanged(g) // e.g. a reservation made after the switch
 			})
 		})
 	}
@@ -603,6 +686,29 @@ func (n *Node) startReservations(ctx context.Context, g *generation) {
 	case <-t.C():
 	case <-ctx.Done():
 	}
+}
+
+// watchAddrs follows g's EvtLocalAddressesUpdated until g retires, for
+// AddrChange subscribers.
+func (n *Node) watchAddrs(g *generation) {
+	sub, err := g.h.EventBus().Subscribe(new(event.EvtLocalAddressesUpdated))
+	if err != nil {
+		return // no address events; reservations still notify
+	}
+	g.wg.Go(func() {
+		defer sub.Close()
+		for {
+			select {
+			case _, ok := <-sub.Out():
+				if !ok {
+					return
+				}
+				n.addrsChanged(g)
+			case <-g.ctx.Done():
+				return
+			}
+		}
+	})
 }
 
 func (n *Node) retireAfterGrace(g *generation) {
@@ -631,6 +737,7 @@ func (n *Node) retireLocked(g *generation) error {
 		return nil
 	}
 	g.retired = true
+	g.gone.Store(true)
 	for _, id := range slices.Backward(g.order) {
 		if stop := g.stops[id]; stop != nil {
 			stop()

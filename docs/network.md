@@ -65,8 +65,9 @@ Up/Down events for attributed peers go to the tracker.
 
 Our own **REACH** (in requests, accepts and announcements) is the current peer ID and up to 8 addresses, relay
 circuits first, valid 36 h, seq from a clock-based counter that never repeats across restarts. **Announcing** means
-sending it to a buddy as a one-off DATA message: at start to every buddy with a known route, after every key rotation,
-and to the peer a rendezvous lookup found. Their daemon takes it because it is authenticated, the session comes up,
+sending it to a buddy as a one-off DATA message: at start to every buddy with a known route, after every key rotation
+and every change of our addresses between rotations (`ip.Node.SubscribeAddrs`: a late relay reservation, a lost one,
+a learned public address), and to the peer a rendezvous lookup found. Their daemon takes it because it is authenticated, the session comes up,
 and presence follows.
 
 ## Router, rendezvous, presence

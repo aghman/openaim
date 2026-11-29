@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/event"
-	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 	manet "github.com/multiformats/go-multiaddr/net"
@@ -235,36 +233,16 @@ func NewPublisher(o PublisherOptions) (*Publisher, error) {
 	}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	if o.Node != nil {
+		// A rotation, and every change of the current host's addresses
+		// (it learns its public address, gains or loses a relay
+		// reservation), republishes.
 		unsub := o.Node.Subscribe(func(ip.HostChange) { p.Republish() })
-		detach, err := o.Node.Attach(p.ctx, p.watchAddrs)
-		if err != nil {
-			unsub()
-			p.cancel()
-			return nil, err
-		}
-		p.unsub = func() { unsub(); detach() }
+		unsubAddrs := o.Node.SubscribeAddrs(func(ip.AddrChange) { p.Republish() })
+		p.unsub = func() { unsub(); unsubAddrs() }
 	}
 	p.Republish()
 	go p.run()
 	return p, nil
-}
-
-// watchAddrs republishes whenever a host's addresses change, e.g. when it
-// learns its public address or gains a relay reservation. Only the current
-// host's addresses are published; events from the others are harmless.
-func (p *Publisher) watchAddrs(_ context.Context, h host.Host) (func(), error) {
-	sub, err := h.EventBus().Subscribe(new(event.EvtLocalAddressesUpdated))
-	if err != nil {
-		return nil, err
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range sub.Out() {
-			p.Republish()
-		}
-	}()
-	return func() { sub.Close(); <-done }, nil
 }
 
 // SetPair publishes for pair.Them under pair.Send from now on. Setting a pair

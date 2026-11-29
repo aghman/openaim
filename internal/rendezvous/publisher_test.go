@@ -13,6 +13,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 
 	"github.com/aghman/openaim/internal/frame"
+	"github.com/aghman/openaim/internal/transport/ip"
 )
 
 // self is a mutable "where we are now".
@@ -321,4 +322,33 @@ func TestPublisherOptions(t *testing.T) {
 	p := newTestPublisher(t, PublisherOptions{Store: d, Self: self, Clock: clk, PutInterval: -1, OnPublish: ev.add})
 	p.SetPair(ab)
 	idle(t, clk, &ev, 0, testNow.Add(DefaultRetry))
+}
+
+// A publisher following a Node republishes when the current host's
+// addresses change without a rotation (ip.Node.SubscribeAddrs).
+func TestPublisherFollowsNodeAddrs(t *testing.T) {
+	n, err := ip.NewNode(ip.NodeOptions{Host: ip.HostOptions{Listen: []string{"/ip4/127.0.0.1/tcp/0"}}, Interval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	ab, ba := newPair(t, 0xA1, 0xB0)
+	d := newMemDHT()
+	var ev events
+	p := newTestPublisher(t, PublisherOptions{Store: d, Node: n, PutInterval: -1, OnPublish: ev.add})
+	p.SetPair(ab)
+	ev.wait(t, 0, 1)
+	f, err := Lookup(context.Background(), d, ba.Recv, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.Addrs)
+
+	if err := n.Host().Network().Listen(ma.StringCast("/ip4/127.0.0.1/tcp/0")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		f, err := Lookup(context.Background(), d, ba.Recv, time.Now())
+		return err == nil && len(f.Addrs) > before && f.ID == n.ID()
+	})
 }

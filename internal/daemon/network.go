@@ -71,6 +71,10 @@ const (
 	lookupSpacing = 5 * time.Second
 	// oneOffTimeout bounds a best-effort send.
 	oneOffTimeout = 30 * time.Second
+	// addrAnnounceDelay collects a burst of address changes (a new relay
+	// reservation, a learned public address) into one round of REACH
+	// announcements.
+	addrAnnounceDelay = time.Second
 )
 
 // NetworkOptions configures the IP transport. Zero values mean the
@@ -181,6 +185,8 @@ type netState struct {
 	lookups map[int64]*lookupState            // accepted buddies
 	resv    map[lpeer.ID]ip.ReservationEvent  // current generation's reservations
 	resvGen uint64
+	// announceT is a pending announceAll after an address change.
+	announceT *time.Timer
 }
 
 type lookupState struct {
@@ -321,11 +327,20 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	s.registerNetMetrics(n.met.reg)
 	n.net = s
 
-	s.unsubHost = s.node.Subscribe(func(c ip.HostChange) {
+	unsubRot := s.node.Subscribe(func(c ip.HostChange) {
 		s.met.rotations.Inc()
 		s.log.Info("network key rotated", "peer_id", c.ID, "generation", c.Generation, "reason", c.Reason)
 		s.goBackground(s.announceAll)
 	})
+	// Our addresses changed without a rotation (a relay reservation made
+	// late, a public address learned): buddies with a route get a REACH
+	// naming them, as after a rotation. The publisher follows the same
+	// notifications for rendezvous records.
+	unsubAddrs := s.node.SubscribeAddrs(func(c ip.AddrChange) {
+		s.log.Debug("our addresses changed", "peer_id", c.ID, "generation", c.Generation, "addrs", len(c.Addrs))
+		s.announceSoon()
+	})
+	s.unsubHost = func() { unsubRot(); unsubAddrs() }
 	s.wg.Add(6)
 	go s.inboundLoop()
 	go s.sessionEventLoop()
@@ -353,6 +368,9 @@ func (s *netState) close() {
 	}
 	s.mu.Lock()
 	s.closed = true
+	if s.announceT != nil {
+		s.announceT.Stop()
+	}
 	s.mu.Unlock()
 	s.cancel()
 	if s.unsubHost != nil {
@@ -638,6 +656,22 @@ func (s *netState) announceAll(ctx context.Context) {
 			}
 		})
 	}
+}
+
+// announceSoon runs announceAll after addrAnnounceDelay, once for a burst of
+// calls.
+func (s *netState) announceSoon() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.announceT != nil {
+		return
+	}
+	s.announceT = time.AfterFunc(addrAnnounceDelay, func() {
+		s.mu.Lock()
+		s.announceT = nil
+		s.mu.Unlock()
+		s.goBackground(s.announceAll)
+	})
 }
 
 // ---- reachability
