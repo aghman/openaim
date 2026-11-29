@@ -417,4 +417,6 @@ var helpLines = []string{
 	"the first fragment, 166 B in each later one, up to 4 (657 B).",
 	"⚠ marks a contact whose safety number you haven't checked; its",
 	"key ID always shows beside the name.",
+	"Buddies signing on and off flash in the status bar; the bell",
+	"rings for IMs outside this window (openaim tui --sounds).",
 }

@@ -36,6 +36,7 @@ func (m *Model) View() tea.View {
 	v := tea.NewView(content)
 	v.AltScreen = true
 	v.WindowTitle = "OpenAIM"
+	v.ReportFocus = true // for the IM bell (notify.go)
 	if cur != nil {
 		v.Cursor = tea.NewCursor(cur.col, cur.row)
 		v.Cursor.Blink = false
@@ -161,7 +162,13 @@ func (m *Model) box(title string, width, height int, body []string, sep int) []s
 func (m *Model) statusBar() string {
 	t := m.th
 	var left string
-	if m.notice != "" {
+	if m.flash != "" && (m.notice == "" || !m.noticeErr) {
+		st := t.offline
+		if m.flashOpen {
+			st = t.online
+		}
+		left = " " + t.render(st.with(ansi.AttrReverse), " "+termtext.Clean(m.flash)+" ")
+	} else if m.notice != "" {
 		st := t.bold
 		if m.noticeErr {
 			st = t.errStyle

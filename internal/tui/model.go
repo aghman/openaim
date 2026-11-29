@@ -57,6 +57,12 @@ type Options struct {
 	// ActivityEvery is the most often key presses are reported to the
 	// daemon for idle detection (default 30 s; see activity.go).
 	ActivityEvery time.Duration
+	// Sounds says when to ring the terminal bell (notify.go). The zero
+	// value, SoundsOff, is silent.
+	Sounds Sounds
+	// FlashFor is how long a buddy signing on or off stays in the status
+	// bar (default 5 s).
+	FlashFor time.Duration
 }
 
 type connState int
@@ -114,6 +120,12 @@ type Model struct {
 	actSent    time.Time // when the last report was sent
 	actPending bool      // keys since then, not yet reported
 	actTimer   bool      // a trailing report is scheduled
+
+	// Cues (notify.go).
+	flash     string // a buddy signed on or off; raw (cleaned when drawn)
+	flashOpen bool   // the flash is a door opening
+	flashSeq  int
+	blurred   bool // the terminal reported losing the focus
 }
 
 // conv is one conversation's messages, as far as they are loaded.
@@ -141,6 +153,9 @@ func New(opt Options) *Model {
 	}
 	if opt.ActivityEvery <= 0 {
 		opt.ActivityEvery = defaultActivityEvery
+	}
+	if opt.FlashFor <= 0 {
+		opt.FlashFor = defaultFlashFor
 	}
 	return &Model{
 		opt:       opt,
@@ -337,6 +352,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case activityTickMsg:
 		return m, m.activityTick(msg)
+	case tea.FocusMsg:
+		m.blurred = false
+		return m, nil
+	case tea.BlurMsg:
+		m.blurred = true
+		return m, nil
+	case flashDoneMsg:
+		m.flashDone(msg)
+		return m, nil
 
 	case connectedMsg:
 		if msg.gen != m.gen {
@@ -398,8 +422,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.down(msg.err)
 		}
-		m.event(msg.ev)
-		return m, recvCmd(m.gen, msg.stream)
+		return m, tea.Batch(recvCmd(m.gen, msg.stream), m.event(msg.ev))
 
 	case historyMsg:
 		if msg.gen != m.gen {
@@ -500,8 +523,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// event applies one daemon event.
-func (m *Model) event(ev *pb.Event) {
+// event applies one daemon event and returns its cue, if any.
+func (m *Model) event(ev *pb.Event) (cue tea.Cmd) {
 	switch k := ev.GetKind().(type) {
 	case *pb.Event_BuddyAdded:
 		m.buddies[k.BuddyAdded.GetIdentityKey()] = k.BuddyAdded
@@ -516,8 +539,11 @@ func (m *Model) event(ev *pb.Event) {
 		m.addMessage(k.MessageQueued)
 	case *pb.Event_MessageReceived:
 		msg := k.MessageReceived
-		if m.addMessage(msg) && (msg.GetBuddyKey() != m.open || m.focus != focusIM) {
-			m.unread[msg.GetBuddyKey()]++
+		if m.addMessage(msg) {
+			if msg.GetBuddyKey() != m.open || m.focus != focusIM {
+				m.unread[msg.GetBuddyKey()]++
+			}
+			cue = m.imCue(msg.GetBuddyKey())
 		}
 	case *pb.Event_PresenceChanged:
 		m.presence = k.PresenceChanged
@@ -525,11 +551,13 @@ func (m *Model) event(ev *pb.Event) {
 		b := k.BuddyPresence.GetBuddy()
 		if _, ok := m.buddies[b.GetIdentityKey()]; ok {
 			m.buddies[b.GetIdentityKey()] = b
+			cue = m.doorCue(k.BuddyPresence)
 		}
 	case *pb.Event_MessageUpdated:
 		m.updateMessage(k.MessageUpdated)
 	}
 	m.fixCursor()
+	return cue
 }
 
 // updateMessage applies a delivery change to a message we have.

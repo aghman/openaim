@@ -87,4 +87,6 @@ reconnects by itself. Without `--embedded` it asks before starting a daemon; the
 
 The TUI tells the daemon when you type (at most every 30 s), so after 10 minutes without a key buddies
 see you as idle. In a buddy's away message, `%n` becomes your name (your key ID for now), `%d` today's
-date, `%t` the time and `%%` a `%`; nothing else is expanded.
+date, `%t` the time and `%%` a `%`; nothing else is expanded. Buddies signing on and off flash in the status bar.
+`--sounds` rings the terminal bell: `im-only` (default) for an IM outside the conversation you're typing in
+(or while the terminal is in the background), `on` for sign-on/sign-off too, `off` never.

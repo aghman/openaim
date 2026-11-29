@@ -21,7 +21,7 @@ import (
 const envPassphrase = "OPENAIM_PASSPHRASE"
 
 var cmdTUI = &command{
-	name: "tui", synopsis: "[--embedded]", summary: "open the full-screen buddy list and IM windows",
+	name: "tui", synopsis: "[--embedded] [--sounds=on|off|im-only]", summary: "open the full-screen buddy list and IM windows",
 	help: `The terminal client (design §11.2): the buddy list on the left, the IM
 window on the right. Press F1 (or ? in the buddy list) for the keys.
 
@@ -31,23 +31,33 @@ long as the TUI is open (other clients can use it meanwhile); --embedded
 does that without asking. The keystore passphrase then comes from
 --passphrase-file, else $OPENAIM_PASSPHRASE, else a prompt before the
 screen opens. NO_COLOR turns colors off.
+
+--sounds rings the terminal bell: im-only (the default) for an IM that
+arrives outside the conversation you're typing in, on for buddies signing
+on and off as well, off never. Buddies signing on and off always flash in
+the status bar.
 `,
 	setup: func(fs *flag.FlagSet) runFunc {
 		embedded := fs.Bool("embedded", false, "if openaimd isn't running, run it inside the TUI without asking")
 		passFile := fs.String("passphrase-file", "", "with an embedded daemon: read the keystore passphrase from this file")
+		soundsFlag := fs.String("sounds", "im-only", "ring the terminal bell: on, off or im-only")
 		return func(ctx context.Context, cl *cli, args []string) error {
 			if err := nargs(args, 0, 0); err != nil {
 				return err
 			}
+			sounds, err := tui.ParseSounds(*soundsFlag)
+			if err != nil {
+				return usageErrorf("%v", err)
+			}
 			if cl.g.json {
 				return usageErrorf("tui has no --json output")
 			}
-			return cl.tui(ctx, *embedded, *passFile)
+			return cl.tui(ctx, *embedded, *passFile, sounds)
 		}
 	},
 }
 
-func (cl *cli) tui(ctx context.Context, embedded bool, passFile string) error {
+func (cl *cli) tui(ctx context.Context, embedded bool, passFile string, sounds tui.Sounds) error {
 	if !cl.e.stdoutTTY || cl.e.readSecret == nil {
 		return errors.New("tui needs a terminal on stdin and stdout; for scripts use the other commands")
 	}
@@ -84,6 +94,7 @@ func (cl *cli) tui(ctx context.Context, embedded bool, passFile string) error {
 		}
 	}
 	opt.Color = cl.e.getenv("NO_COLOR") == ""
+	opt.Sounds = sounds // stdout is a terminal (checked above); off a terminal there's no TUI
 	return tui.Run(ctx, opt, cl.e.stdin, cl.e.stdout)
 }
 

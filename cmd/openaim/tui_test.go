@@ -18,6 +18,9 @@ func TestTUINeedsTerminal(t *testing.T) {
 	if r := runOpts(context.Background(), opts{}, "tui", "extra"); r.code != exitUsage {
 		t.Fatalf("tui extra: %+v", r)
 	}
+	if r := runOpts(context.Background(), opts{}, "tui", "--sounds=loud"); r.code != exitUsage || !strings.Contains(r.stderr, "im-only") {
+		t.Fatalf("tui --sounds=loud: %+v", r)
+	}
 }
 
 func TestTUINoIdentity(t *testing.T) {

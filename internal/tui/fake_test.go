@@ -220,10 +220,11 @@ func buddy(key, pet, grp string, ps pb.PresenceState, verified bool) *pb.Buddy {
 // goroutine: Update and View happen here; commands run in goroutines and
 // their messages come back through msgs.
 type harness struct {
-	t    *testing.T
-	m    *Model
-	msgs chan tea.Msg
-	quit bool
+	t     *testing.T
+	m     *Model
+	msgs  chan tea.Msg
+	quit  bool
+	bells int // terminal bells rung
 }
 
 func testOptions(c Connector) Options {
@@ -266,6 +267,10 @@ func (h *harness) update(msg tea.Msg) {
 		}
 	case tea.QuitMsg:
 		h.quit = true
+	case tea.RawMsg:
+		if msg.Msg == bel {
+			h.bells++
+		}
 	default:
 		_, cmd := h.m.Update(msg)
 		h.run(cmd)
