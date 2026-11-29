@@ -1006,8 +1006,9 @@ type Buddy struct {
 	OutgoingRequest *OutgoingRequest `protobuf:"bytes,21,opt,name=outgoing_request,json=outgoingRequest,proto3" json:"outgoing_request,omitempty"`
 	// How a session with the buddy is up right now (design §7.2): NONE when
 	// none is (an IM then waits, or the router dials them first). It is a
-	// snapshot when the buddy was read; there is no event for a session
-	// moving from a relay to a direct connection.
+	// snapshot when the buddy was read. Every change (a session coming up or
+	// going down, a move between a relay and a direct connection) is a
+	// buddy_changed event carrying the new route, once per change.
 	Route Route `protobuf:"varint,22,opt,name=route,proto3,enum=openaim.api.v1.Route" json:"route,omitempty"`
 	// The most bytes of text (UTF-8, before compression) the buddy's next IM
 	// can carry, for a counter: the IM layout's capacity (im_fragment_bytes ×

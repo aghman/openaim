@@ -61,23 +61,13 @@ const (
 
 // BuddyRoute is b's route now: the IP session the router would use, if it
 // is up, and whether it runs through a relay. RouteNone offline.
+//
+// Changes are published as buddy_changed, with Event.Route set.
 func (n *Node) BuddyRoute(b store.Buddy) Route {
-	s := n.net
-	if s == nil {
+	if n.net == nil {
 		return RouteNone
 	}
-	r, ok := s.rch.IPRoute(b.ID, n.now())
-	if !ok {
-		return RouteNone
-	}
-	ps, ok := s.sess.Peer(r.Peer)
-	switch {
-	case !ok || !ps.Up:
-		return RouteNone
-	case ps.Relayed:
-		return RouteIPRelay
-	}
-	return RouteIPDirect
+	return n.net.buddyRoute(b.ID)
 }
 
 // SendIM checks text, seals it once as an IM to the buddy, and queues it

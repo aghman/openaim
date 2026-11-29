@@ -254,6 +254,7 @@ func (s *netState) sessionEventLoop() {
 			if ok {
 				s.pres.SessionUp(k, string(e.Peer))
 			}
+			s.routesMayHaveChanged() // up, or a relay ↔ direct migration
 			continue
 		}
 		if r, up := relayed[e.Peer]; up {
@@ -266,6 +267,7 @@ func (s *netState) sessionEventLoop() {
 		if ok {
 			s.pres.SessionDown(k, string(e.Peer))
 		}
+		s.routesMayHaveChanged()
 	}
 }
 
@@ -327,6 +329,7 @@ func (s *netState) forget(b store.Buddy) {
 	}
 	delete(s.peers, b.Key)
 	delete(s.lookups, b.ID)
+	delete(s.routes, b.ID)
 	delete(s.ids, b.Key)
 	delete(s.keys, b.ID)
 	s.mu.Unlock()

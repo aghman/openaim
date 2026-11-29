@@ -204,7 +204,11 @@ func (s *server) eventPB(e daemon.Event) *pb.Event {
 	case daemon.EventBuddyAdded:
 		out.Kind = &pb.Event_BuddyAdded{BuddyAdded: s.buddyPB(*e.Buddy, e.HandleCheck, e.Details)}
 	case daemon.EventBuddyChanged:
-		out.Kind = &pb.Event_BuddyChanged{BuddyChanged: s.buddyPB(*e.Buddy, e.HandleCheck, e.Details)}
+		b := s.buddyPB(*e.Buddy, e.HandleCheck, e.Details)
+		if e.Route != nil {
+			b.Route = routes[*e.Route] // as of the event, not as of now
+		}
+		out.Kind = &pb.Event_BuddyChanged{BuddyChanged: b}
 	case daemon.EventBuddyRemoved:
 		out.Kind = &pb.Event_BuddyRemoved{BuddyRemoved: s.buddyPB(*e.Buddy, e.HandleCheck, e.Details)}
 	case daemon.EventBuddyHandleWarning:

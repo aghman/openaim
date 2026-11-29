@@ -187,6 +187,12 @@ type netState struct {
 	resvGen uint64
 	// announceT is a pending announceAll after an address change.
 	announceT *time.Timer
+	// Route changes (net_routes.go): the route last published per buddy
+	// (absent: RouteNone), and the buddies to recompute.
+	routes     map[int64]Route
+	routeDirty map[int64]struct{}
+	routeAll   bool
+	routeKick  chan struct{}
 }
 
 type lookupState struct {
@@ -207,6 +213,7 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		ids: map[identity.PublicKey]int64{}, keys: map[int64]identity.PublicKey{},
 		peerOf: map[lpeer.ID]identity.PublicKey{}, peers: map[identity.PublicKey][]lpeer.ID{},
 		kept: map[identity.PublicKey]lpeer.ID{}, lookups: map[int64]*lookupState{}, resv: map[lpeer.ID]ip.ReservationEvent{},
+		routes: map[int64]Route{}, routeDirty: map[int64]struct{}{}, routeKick: make(chan struct{}, 1),
 		met: newNetMetrics(n.met.reg),
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
@@ -287,7 +294,10 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	}); err != nil {
 		return err
 	}
-	s.rch.OnChange = s.rt.RouteChanged
+	s.rch.OnChange = func(id int64) {
+		s.rt.RouteChanged(id)
+		s.routesMayHaveChanged(id)
+	}
 	own := n.Presence()
 	if s.pres, err = presence.New(presence.Config{
 		Sender: presence.SenderFunc(s.sendPresence), Log: s.log.With("part", "presence"),
@@ -347,8 +357,9 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		s.announceSoon()
 	})
 	s.unsubHost = func() { unsubRot(); unsubAddrs() }
-	s.wg.Add(6)
+	s.wg.Add(7)
 	go s.inboundLoop()
+	go s.routeLoop()
 	go s.sessionEventLoop()
 	go s.routerEventLoop()
 	go s.presenceEventLoop()

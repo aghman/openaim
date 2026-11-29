@@ -73,6 +73,10 @@ type Event struct {
 	HandleCheck *store.HandleCheck
 	// Details is set on buddy events when known.
 	Details *BuddyDetails
+	// Route is set on the EventBuddyChanged published when the buddy's
+	// route changed (a session up or down, a relay ↔ direct migration):
+	// the route as of the event.
+	Route *Route
 }
 
 // Subscription errors, reported by Subscription.Err once C is closed.

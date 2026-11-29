@@ -179,6 +179,11 @@ func TestNetworkOverAPI(t *testing.T) {
 	}
 	aKey := aStatus.GetIdentityKey()
 	b.wait(ib, "alice online", buddyPresence(aKey, pb.PresenceState_PRESENCE_STATE_ONLINE))
+	// The session coming up is a buddy_changed with the route.
+	a.wait(ia, "bob's route", func(e *pb.Event) bool {
+		c := e.GetBuddyChanged()
+		return c.GetIdentityKey() == bKey && c.GetRoute() == pb.Route_ROUTE_IP_RELAY
+	})
 
 	ls, err := a.c.ListBuddies(ctx, &pb.ListBuddiesRequest{})
 	if err != nil || len(ls.GetBuddies()) != 1 {

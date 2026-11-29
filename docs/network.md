@@ -61,7 +61,10 @@ A peer ID is attributed to a buddy only from authenticated content: a fresh fram
 peer, or their REACH or rendezvous record naming it. For each accepted buddy the daemon **keeps**
 (`Sessions.Keep`) a session with the peer it last heard them on, so a relay reset or a dropped connection reconnects
 at once; the old peer is dropped when they move (a rotation) and the kept session when they go offline. Session
-Up/Down events for attributed peers go to the tracker.
+Up/Down events for attributed peers go to the tracker. A buddy's **route** (`Buddy.route`: none, IP direct, IP relay) is
+the session with their route's peer; when it changes (a session up or down, a relay ↔ direct migration, the route
+moving to another peer) the daemon publishes `buddy_changed` with the new route, once per change: session events are
+collected and every route recomputed, and only buddies whose route differs from the last one published get an event.
 
 Our own **REACH** (in requests, accepts and announcements) is the current peer ID and up to 8 addresses, relay
 circuits first, valid 36 h, seq from a clock-based counter that never repeats across restarts. **Announcing** means
