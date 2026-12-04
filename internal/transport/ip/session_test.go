@@ -568,9 +568,64 @@ func TestSessionsClose(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := b.s.Send(ctx, peer.AddrInfo{ID: a.n.ID()}, [][]byte{[]byte("x")}); err == nil {
-		// The lazy protocol handshake can let the write itself succeed; the
-		// stream must still die.
-		waitFor(t, func() bool { ps, ok := b.s.Peer(a.n.ID()); return !ok || ps.Outbound == 0 })
+		t.Error("send to A after its Close succeeded")
+	}
+}
+
+// TestSessionsNoUpBeforeNegotiation: a peer whose host is up but no longer
+// speaks /openaim/msg/1 (its Sessions closed, as when its daemon shuts
+// down) gives no Up, even while our peerstore still says it supports the
+// protocol, as it does until identify pushes the change (openaim-nxb.69).
+func TestSessionsNoUpBeforeNegotiation(t *testing.T) {
+	so := SessionOptions{SendTimeout: time.Second, OpenTimeout: 300 * time.Millisecond, ReconnectMin: 20 * time.Millisecond, ReconnectMax: 100 * time.Millisecond}
+	a := newSessPeer(t, NodeOptions{}, so)
+	b := newSessPeer(t, NodeOptions{}, SessionOptions{})
+	bid := b.n.ID()
+	// A session up and down again, so A has identified B.
+	a.send(t, b.info(), []byte("hello"))
+	b.expect(t, []byte("hello"))
+	ps := a.n.Host().Peerstore()
+	if got, _ := ps.SupportsProtocols(bid, MsgProtocol); len(got) == 0 {
+		t.Fatal("A's peerstore does not list B's protocol")
+	}
+	i := a.waitEvent(t, 0, "up", upFrom(bid))
+	a.s.Drop(bid)
+	i = a.waitEvent(t, i, "down", downFrom(bid))
+
+	// B stops speaking the protocol; its host stays up and connected. Let
+	// identify's push land, then put back what it removed: the window
+	// before the push arrives.
+	b.s.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, _ := ps.SupportsProtocols(bid, MsgProtocol); len(got) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := ps.AddProtocols(bid, MsgProtocol); err != nil {
+		t.Fatal(err)
+	}
+	if a.n.Host().Network().Connectedness(bid) != network.Connected {
+		t.Fatal("A not connected to B")
+	}
+
+	err := a.s.Send(context.Background(), peer.AddrInfo{ID: bid}, [][]byte{[]byte("anyone?")})
+	var se *SendError
+	if !errors.As(err, &se) {
+		t.Errorf("send to a peer without the protocol: %v", err)
+	}
+	if err := a.s.Keep(peer.AddrInfo{ID: bid}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	for _, e := range a.events()[i:] {
+		if e.Peer == bid {
+			t.Errorf("event for a peer without the protocol: %+v", e)
+		}
+	}
+	if ps, _ := a.s.Peer(bid); ps.Up || ps.Outbound != 0 {
+		t.Errorf("session %+v", ps)
 	}
 }
 

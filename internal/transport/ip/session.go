@@ -16,7 +16,9 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
 	ma "github.com/multiformats/go-multiaddr"
+	msmux "github.com/multiformats/go-multistream"
 	"golang.org/x/time/rate"
 )
 
@@ -862,13 +864,13 @@ func (s *Sessions) open(ctx context.Context, sess *session, fallback bool, reaso
 	if len(addrs) > 0 {
 		cur.Peerstore().AddAddrs(sess.id, addrs, sessionAddrTTL)
 	}
-	ns, err := cur.NewStream(octx, sess.id, MsgProtocol)
+	ns, err := newMsgStream(octx, cur, sess.id)
 	if err != nil && fallback {
 		for _, h := range slices.Backward(hosts[:len(hosts)-1]) {
 			if h.Network().Connectedness(sess.id) != network.Connected {
 				continue
 			}
-			ns2, err2 := h.NewStream(network.WithNoDial(octx, "openaim msg on draining host"), sess.id, MsgProtocol)
+			ns2, err2 := newMsgStream(network.WithNoDial(octx, "openaim msg on draining host"), h, sess.id)
 			if err2 == nil {
 				ns, err = ns2, nil
 				break
@@ -882,6 +884,48 @@ func (s *Sessions) open(ctx context.Context, sess *session, fallback bool, reaso
 	s.st.opened.Add(1)
 	st, _, err := s.install(sess, ns, reason)
 	return st, err
+}
+
+// newMsgStream opens an outbound /openaim/msg/1 stream from h to p, dialing
+// unless ctx says not to, and returns once p has accepted the protocol.
+//
+// h.NewStream would not wait for that: when the peerstore lists the
+// protocol for p (identify says p supports it), it negotiates lazily,
+// returning a stream whose handshake is only sent with the first write and
+// whose answer is read in the background. The session with a peer that has
+// since dropped its handler (its Sessions closing while its host lives on,
+// before identify pushes the change) would then be reported Up, written to,
+// and lost again at once, and a kept one reopened at once, over and over
+// (openaim-nxb.69). Negotiating here costs one round trip per stream opened,
+// before its first write; none per Send.
+func newMsgStream(ctx context.Context, h host.Host, p peer.ID) (network.Stream, error) {
+	if nodial, _ := network.GetNoDial(ctx); !nodial {
+		if err := h.Connect(ctx, peer.AddrInfo{ID: p}); err != nil {
+			return nil, err
+		}
+	}
+	ns, err := h.Network().NewStream(network.WithNoDial(ctx, "already dialed"), p)
+	if err != nil {
+		return nil, fmt.Errorf("ip: open stream: %w", err)
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		ns.SetDeadline(dl)
+	}
+	stop := context.AfterFunc(ctx, func() { ns.ResetWithError(network.StreamProtocolNegotiationFailed) })
+	err = msmux.SelectProtoOrFail(protocol.ID(MsgProtocol), ns)
+	if !stop() && err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		ns.ResetWithError(network.StreamProtocolNegotiationFailed)
+		return nil, fmt.Errorf("ip: negotiate %s: %w", MsgProtocol, err)
+	}
+	ns.SetDeadline(time.Time{})
+	if err := ns.SetProtocol(MsgProtocol); err != nil {
+		ns.ResetWithError(network.StreamResourceLimitExceeded)
+		return nil, err
+	}
+	return ns, nil
 }
 
 // install adds an opened outbound stream to the session and makes it the
@@ -1158,7 +1202,7 @@ func (s *Sessions) migrate(h host.Host, p peer.ID) {
 	ctx, cancel := context.WithTimeout(s.ctx, s.o.OpenTimeout)
 	defer cancel()
 	ctx = network.WithAllowLimitedConn(network.WithNoDial(ctx, "openaim msg migration"), "openaim msg")
-	ns, err := h.NewStream(ctx, p, MsgProtocol)
+	ns, err := newMsgStream(ctx, h, p)
 	if err != nil {
 		return
 	}

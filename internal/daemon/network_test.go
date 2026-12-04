@@ -612,10 +612,9 @@ func TestNetworkSessionDownDropped(t *testing.T) {
 	ia := a.mark()
 	start := time.Now()
 	// b's node goes before its sessions (no OFFLINE presence goes out
-	// either way). With only b's sessions closed and its host still up, a,
-	// which keeps b, redials it at once, and the stream opens (its protocol
-	// is negotiated lazily) before it fails: a's loop would take a real Up
-	// and Down for b after the release.
+	// either way), so a, which keeps b, has no host of b's left to redial.
+	// (A host that is up but no longer speaks /openaim/msg/1 gives no Up
+	// either since openaim-nxb.69.)
 	b.net.node.Close()
 	b.net.sess.Close()
 	waitUntil(t, "a's session with b down", func() bool {
