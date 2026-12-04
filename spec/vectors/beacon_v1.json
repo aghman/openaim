@@ -1,0 +1,172 @@
+{
+  "comment": "OpenAIM wire draft v1 BEACON vectors (spec/wire.md §12). Not frozen: changes until the end of M2.",
+  "alice_seed": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "alice_ed25519": "bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a5",
+  "day": 689,
+  "keys": [
+    {
+      "name": "current",
+      "presence_key": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e",
+      "k_siv": "7e649577350ac58d41ddbc77157c07c4ada2a727b0a1b2b43f24c62af14a5c08",
+      "beacon_seed": "44de5bd79372b37616e53efb687ca77df4bf6dd93af6bab3cda0bd514911da6d",
+      "beacon_key": "1a6c69781ae937905db3df0648fe5a40b59ea4e41781def6e84bbf85ca4d8325",
+      "presence_tags": [
+        {
+          "day": 688,
+          "tag": "531561624346c3f2"
+        },
+        {
+          "day": 689,
+          "tag": "0362266df0792f35"
+        },
+        {
+          "day": 690,
+          "tag": "96176e7670e0a494"
+        }
+      ]
+    },
+    {
+      "name": "previous",
+      "presence_key": "9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d",
+      "k_siv": "58c1769c8ea7b43008ff0ce00e5f75d1a06313b03deed6c3d0c96a3fdec42861",
+      "beacon_seed": "08d944852cd8e11be9f975670f4f5de9241af4561f74d4082cd8ff3c8ddf0cdf",
+      "beacon_key": "e700c77ccaaf25838e40b622838168316a200a7756f8a99b92a5f63c0d7c7eec",
+      "presence_tags": [
+        {
+          "day": 688,
+          "tag": "bdd6bd57bd3248ff"
+        },
+        {
+          "day": 689,
+          "tag": "b5ebf10282ec133d"
+        },
+        {
+          "day": 690,
+          "tag": "1ae157ca17f9ff10"
+        }
+      ]
+    }
+  ],
+  "beacons": [
+    {
+      "name": "online, with a mesh node",
+      "key": "current",
+      "flags": 0,
+      "timestamp": 59572800,
+      "state": 1,
+      "idle_minutes": 0,
+      "away_rev": 0,
+      "my_mesh_node": 168496141,
+      "body": "0801250d0c0b0a",
+      "inner": "0300038d0240000801250d0c0b0a",
+      "presence_tag": "0362266df0792f35",
+      "block": "0e0300038d0240000801250d0c0b0a00000000000000000000000000000000",
+      "signed_message": "6f70656e61696d2f76312f626561636f6e2f736967240362266df0792f350e0300038d0240000801250d0c0b0a00000000000000000000000000000000",
+      "signature": "7b6f0166613c78e4de4905918cf429660570784e726685c871b273115895a0f9c0736364fb51da5d191f38645b6a4edce1fc952e071b7d868c8a0754804dfc00",
+      "plaintext": "0e0300038d0240000801250d0c0b0a000000000000000000000000000000007b6f0166613c78e4de4905918cf429660570784e726685c871b273115895a0f9c0736364fb51da5d191f38645b6a4edce1fc952e071b7d868c8a0754804dfc00",
+      "msg_id": "6cb1dc60906bb15d",
+      "k_beacon": "92a0a2c70a031956c5e414827d070ffff8dcf2351b0568e2983ca9a98ec5dd23",
+      "frame": "240362266df0792f356cb1dc60906bb15dd0b765692a176f4be5f0f3a382636cd1bced26c39f47661076b3975d8154163afc526531d2c0b33c44d2d9a42ae739d4b89571f01884454ea1955df2646760bfa6927ab4e2ebf5efb200f9a5b8473b0354fa4428478c52f40cf9cf88730f5e2281705b4dfa8863f85c5a299fcdac0f"
+    },
+    {
+      "name": "away, idle 42 minutes, new away message",
+      "key": "current",
+      "flags": 0,
+      "timestamp": 59572860,
+      "state": 2,
+      "idle_minutes": 42,
+      "away_rev": 7,
+      "my_mesh_node": 168496141,
+      "body": "0802102a1807250d0c0b0a",
+      "inner": "0300038d027c000802102a1807250d0c0b0a",
+      "presence_tag": "0362266df0792f35",
+      "block": "120300038d027c000802102a1807250d0c0b0a000000000000000000000000",
+      "signed_message": "6f70656e61696d2f76312f626561636f6e2f736967240362266df0792f35120300038d027c000802102a1807250d0c0b0a000000000000000000000000",
+      "signature": "577a76ff4ab120680955669b44f039e003f3103bea9c9cc132fe9fab72c45045e131ca0cc6ff19236a827910d474ed3aafdbbdab9fc376f32809b73d83180b01",
+      "plaintext": "120300038d027c000802102a1807250d0c0b0a000000000000000000000000577a76ff4ab120680955669b44f039e003f3103bea9c9cc132fe9fab72c45045e131ca0cc6ff19236a827910d474ed3aafdbbdab9fc376f32809b73d83180b01",
+      "msg_id": "4f410fdd8ceb164c",
+      "k_beacon": "c4e8a36463506d91cb55e944b7dc66f2c036922b5338c2d155e92219a26f8701",
+      "frame": "240362266df0792f354f410fdd8ceb164cace11606515c7acc8c954f3a809888b7bc091a3ad61ba8e74f74b74f1081cffcad21ca58482766e2fab50c6b899d1746cbb96d0bc3ef6c5bd8f6285ef7fe9823fe804236a193b90b1f9c69178ba69030c4332b0ff2996f9970bfed7cf0212121a197f726112aa9596e10b4821ccabb"
+    },
+    {
+      "name": "signing off, no mesh node",
+      "key": "current",
+      "flags": 0,
+      "timestamp": 59572920,
+      "state": 3,
+      "idle_minutes": 0,
+      "away_rev": 0,
+      "my_mesh_node": 0,
+      "body": "0803",
+      "inner": "0300038d02b8000803",
+      "presence_tag": "0362266df0792f35",
+      "block": "090300038d02b8000803000000000000000000000000000000000000000000",
+      "signed_message": "6f70656e61696d2f76312f626561636f6e2f736967240362266df0792f35090300038d02b8000803000000000000000000000000000000000000000000",
+      "signature": "842a9ad76e4f4d0b54e6bc901abe2db4ca02447fba2bdffa87bc2ffd7a0d0955a7b373340fac44504d2674f61fa02d3970c9d899069a69b4c0fe7e065b9fbc03",
+      "plaintext": "090300038d02b8000803000000000000000000000000000000000000000000842a9ad76e4f4d0b54e6bc901abe2db4ca02447fba2bdffa87bc2ffd7a0d0955a7b373340fac44504d2674f61fa02d3970c9d899069a69b4c0fe7e065b9fbc03",
+      "msg_id": "a1fa1b000b7da435",
+      "k_beacon": "afca56f601bfbbfb3a02942d13ec0a6c670d87ef37559a5fb290b8dc656d72ed",
+      "frame": "240362266df0792f35a1fa1b000b7da4351c5869de52dca27b1aded01c83cce3bf074801b27dc61d17d9e651946bfe748954ad696f819ecabfee4faf5cfdb814052d9cdde40d8c7c1b7a94b41fed5ea78183b04de7e4dabe9f487e4f101f2cac838c18a143460c893172c47912bc3d9c0a7690a68ab94c4d73ff58305e1e7d7e"
+    },
+    {
+      "name": "largest presence",
+      "key": "current",
+      "flags": 0,
+      "timestamp": 59572980,
+      "state": 2,
+      "idle_minutes": 525600,
+      "away_rev": 4294967295,
+      "my_mesh_node": 4294967295,
+      "body": "080210a08a2018ffffffff0f25ffffffff",
+      "inner": "0300038d02f400080210a08a2018ffffffff0f25ffffffff",
+      "presence_tag": "0362266df0792f35",
+      "block": "180300038d02f400080210a08a2018ffffffff0f25ffffffff000000000000",
+      "signed_message": "6f70656e61696d2f76312f626561636f6e2f736967240362266df0792f35180300038d02f400080210a08a2018ffffffff0f25ffffffff000000000000",
+      "signature": "79205e0ebca769d1d01a9066d787695151fb2e35a2bba109cd08427135e12cfacbeaa3d415948d2439f3e02b954829b4063e80b9efb459586769d330f059230a",
+      "plaintext": "180300038d02f400080210a08a2018ffffffff0f25ffffffff00000000000079205e0ebca769d1d01a9066d787695151fb2e35a2bba109cd08427135e12cfacbeaa3d415948d2439f3e02b954829b4063e80b9efb459586769d330f059230a",
+      "msg_id": "a92cc8305befd4c3",
+      "k_beacon": "3465fe74a9aa3ac472c5819f42f56f843ad6a26ff57187449cef0c49f38b2197",
+      "frame": "240362266df0792f35a92cc8305befd4c3af53b0afcf73e20aec30966c6a9242b400df6e670a60d7eb7cac57748c89e03087925bd82c78246a86183bb6ab84c0ad23269204a96386cc79a28576ef49fd257c684379c810bf6d243f2c9c82ec227bf24aa6039a291658f87d92788f720b7d490554f26045bbb8f8236530ddffd3"
+    },
+    {
+      "name": "clock unsynced",
+      "key": "current",
+      "flags": 4,
+      "timestamp": 59573040,
+      "state": 1,
+      "idle_minutes": 0,
+      "away_rev": 0,
+      "my_mesh_node": 168496141,
+      "body": "0801250d0c0b0a",
+      "inner": "0304038d0330000801250d0c0b0a",
+      "presence_tag": "0362266df0792f35",
+      "block": "0e0304038d0330000801250d0c0b0a00000000000000000000000000000000",
+      "signed_message": "6f70656e61696d2f76312f626561636f6e2f736967240362266df0792f350e0304038d0330000801250d0c0b0a00000000000000000000000000000000",
+      "signature": "bff54d14e8354ebb71420c04526eec42546f73bafd5bfa37bbb76e10a98abd795c416a00d154c93b2c4669f79d0e9cb41479726c6e74ddeb7ae4a7fc817ee605",
+      "plaintext": "0e0304038d0330000801250d0c0b0a00000000000000000000000000000000bff54d14e8354ebb71420c04526eec42546f73bafd5bfa37bbb76e10a98abd795c416a00d154c93b2c4669f79d0e9cb41479726c6e74ddeb7ae4a7fc817ee605",
+      "msg_id": "94272eeaa54cfd1a",
+      "k_beacon": "b27ce2a7bcc55e42358f817592b105ad44f9f70c002608f6c437125a82a71f44",
+      "frame": "240362266df0792f3594272eeaa54cfd1ae63a527818f1ef1cdaae47f64faba04895ded35ef6b90b54d21288d6f4d2a4a425c115c4d3a22ebc65bfa1284bc75e16ba44d25e975ce0863b4ba56e62aee1edfab323b9d6688ab5a0864b745781a87f5d1e73304f786270fe8c45ac798af782b39074f7b5ddb895329656a156214b"
+    },
+    {
+      "name": "under the previous key, before rotating",
+      "key": "previous",
+      "flags": 0,
+      "timestamp": 59572770,
+      "state": 1,
+      "idle_minutes": 0,
+      "away_rev": 0,
+      "my_mesh_node": 168496141,
+      "body": "0801250d0c0b0a",
+      "inner": "0300038d0222000801250d0c0b0a",
+      "presence_tag": "b5ebf10282ec133d",
+      "block": "0e0300038d0222000801250d0c0b0a00000000000000000000000000000000",
+      "signed_message": "6f70656e61696d2f76312f626561636f6e2f73696724b5ebf10282ec133d0e0300038d0222000801250d0c0b0a00000000000000000000000000000000",
+      "signature": "0a285e28f34ba1feacb26699b9cbfc83bad9beb11b82da85b550f66cf4cfb25a1bb13b809acb024453c18fd05da3905cfdb3cf1d6379a8eeef452e9fb5635d0d",
+      "plaintext": "0e0300038d0222000801250d0c0b0a000000000000000000000000000000000a285e28f34ba1feacb26699b9cbfc83bad9beb11b82da85b550f66cf4cfb25a1bb13b809acb024453c18fd05da3905cfdb3cf1d6379a8eeef452e9fb5635d0d",
+      "msg_id": "ddda8fe4cb1001a9",
+      "k_beacon": "32416f961d412fa3f9d163341b5c7aef3f388d682e16f4fc3d246046e62085ff",
+      "frame": "24b5ebf10282ec133dddda8fe4cb1001a9443805f00ab7d36fe7736018a9107f82a8637eb5fd15c38b1f9b9d143f579f51d14dfab352e3b05ca075711449eba20024ec49ce34b2ac9c90a601c3b6a054bef6fdcad1fd3d5aea6ca4f335c95386fc9046332052e40bdf3d5084b8177504118b7c59869302a4ec180dc08559cbfd"
+    }
+  ]
+}

@@ -25,8 +25,10 @@ const (
 	// KindFirstContact is a FIRST_CONTACT frame in the mesh layout
 	// (spec/wire.md §11): a request from someone who isn't a buddy yet.
 	KindFirstContact Kind = 3
+	// KindBeacon is a BEACON frame (spec/wire.md §12): a user's presence,
+	// to all of their buddies at once, on mesh.
+	KindBeacon Kind = 4
 	// Reserved for later in M1/M2 (spec/wire.md §3).
-	KindBeacon    Kind = 4
 	KindNearby    Kind = 5
 	KindGatewayAd Kind = 6
 	// KindFirstContactIP is a FIRST_CONTACT frame in the IP-only layout.

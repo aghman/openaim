@@ -32,6 +32,7 @@ jobs:
         run: |
           python3 -I spec/vectors/verify_v1.py spec/vectors/v1.json
           python3 -I spec/vectors/verify_rendezvous_v1.py spec/vectors/rendezvous_v1.json
+          python3 -I spec/vectors/verify_beacon_v1.py spec/vectors/beacon_v1.json
 
   # Windows: the named-pipe API and data-dir ACL code only runs here.
   windows:

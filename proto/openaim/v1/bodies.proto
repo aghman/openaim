@@ -81,6 +81,10 @@ message BuddyAccept {
   string display_name = 3; // ≤ 64 bytes
   Reach reach = 4;
   Caps caps = 5;
+  // 32 bytes, or empty: the public beacon key that goes with presence_key.
+  // Our mesh beacons are signed with it (spec/wire.md §12.4); without it the
+  // receiver accepts none of our beacons.
+  bytes beacon_key = 6;
 }
 
 // REACH (content type 12): how to reach the sender (design §7.1). A record

@@ -567,12 +567,16 @@ func (x *Typing) GetState() TypingState {
 // BUDDY_ACCEPT (content type 11): sent when accepting a buddy request
 // (design §5.4). Pairwise keys already exist, so this is a DATA frame.
 type BuddyAccept struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PresenceKey   []byte                 `protobuf:"bytes,1,opt,name=presence_key,json=presenceKey,proto3" json:"presence_key,omitempty"` // 32 bytes: our current presence key
-	RecoveryKey   []byte                 `protobuf:"bytes,2,opt,name=recovery_key,json=recoveryKey,proto3" json:"recovery_key,omitempty"` // 32 bytes, or empty: our recovery public key, to pin
-	DisplayName   string                 `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"` // ≤ 64 bytes
-	Reach         *Reach                 `protobuf:"bytes,4,opt,name=reach,proto3" json:"reach,omitempty"`
-	Caps          *Caps                  `protobuf:"bytes,5,opt,name=caps,proto3" json:"caps,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	PresenceKey []byte                 `protobuf:"bytes,1,opt,name=presence_key,json=presenceKey,proto3" json:"presence_key,omitempty"` // 32 bytes: our current presence key
+	RecoveryKey []byte                 `protobuf:"bytes,2,opt,name=recovery_key,json=recoveryKey,proto3" json:"recovery_key,omitempty"` // 32 bytes, or empty: our recovery public key, to pin
+	DisplayName string                 `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"` // ≤ 64 bytes
+	Reach       *Reach                 `protobuf:"bytes,4,opt,name=reach,proto3" json:"reach,omitempty"`
+	Caps        *Caps                  `protobuf:"bytes,5,opt,name=caps,proto3" json:"caps,omitempty"`
+	// 32 bytes, or empty: the public beacon key that goes with presence_key.
+	// Our mesh beacons are signed with it (spec/wire.md §12.4); without it the
+	// receiver accepts none of our beacons.
+	BeaconKey     []byte `protobuf:"bytes,6,opt,name=beacon_key,json=beaconKey,proto3" json:"beacon_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -638,6 +642,13 @@ func (x *BuddyAccept) GetReach() *Reach {
 func (x *BuddyAccept) GetCaps() *Caps {
 	if x != nil {
 		return x.Caps
+	}
+	return nil
+}
+
+func (x *BuddyAccept) GetBeaconKey() []byte {
+	if x != nil {
+		return x.BeaconKey
 	}
 	return nil
 }
@@ -1208,13 +1219,15 @@ const file_openaim_v1_bodies_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\rR\x03rev\"7\n" +
 	"\x06Typing\x12-\n" +
-	"\x05state\x18\x01 \x01(\x0e2\x17.openaim.v1.TypingStateR\x05state\"\xc5\x01\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x17.openaim.v1.TypingStateR\x05state\"\xe4\x01\n" +
 	"\vBuddyAccept\x12!\n" +
 	"\fpresence_key\x18\x01 \x01(\fR\vpresenceKey\x12!\n" +
 	"\frecovery_key\x18\x02 \x01(\fR\vrecoveryKey\x12!\n" +
 	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12'\n" +
 	"\x05reach\x18\x04 \x01(\v2\x11.openaim.v1.ReachR\x05reach\x12$\n" +
-	"\x04caps\x18\x05 \x01(\v2\x10.openaim.v1.CapsR\x04caps\"\x89\x02\n" +
+	"\x04caps\x18\x05 \x01(\v2\x10.openaim.v1.CapsR\x04caps\x12\x1d\n" +
+	"\n" +
+	"beacon_key\x18\x06 \x01(\fR\tbeaconKey\"\x89\x02\n" +
 	"\x05Reach\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1b\n" +
 	"\tissued_at\x18\x02 \x01(\rR\bissuedAt\x12\x1d\n" +

@@ -178,6 +178,11 @@ func Validate(m proto.Message) error {
 		if err := recoveryKey(v.GetRecoveryKey()); err != nil {
 			return err
 		}
+		if bk := v.GetBeaconKey(); len(bk) != 0 {
+			if _, err := identity.ParsePublicKey(bk); err != nil {
+				return invalid("beacon key: %v", err)
+			}
+		}
 		if err := text("display name", v.GetDisplayName(), MaxDisplayName); err != nil {
 			return err
 		}

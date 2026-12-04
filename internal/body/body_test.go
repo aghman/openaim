@@ -48,7 +48,8 @@ func examples(t testing.TB) []proto.Message {
 		&pb.AwayMsg{Text: "I'm not here right now", Rev: 3},
 		&pb.Typing{State: pb.TypingState_TYPING_STATE_TYPING},
 		&pb.BuddyAccept{PresenceKey: bytes.Repeat([]byte{9}, 32), RecoveryKey: idKey(t, 2), DisplayName: "Jen",
-			Reach: realisticReach(t), Caps: &pb.Caps{WireVersion: 1, Features: uint64(pb.Feature_FEATURE_TYPING | pb.Feature_FEATURE_IP_LAYOUT)}},
+			Reach: realisticReach(t), Caps: &pb.Caps{WireVersion: 1, Features: uint64(pb.Feature_FEATURE_TYPING | pb.Feature_FEATURE_IP_LAYOUT)},
+			BeaconKey: idKey(t, 4)},
 		realisticReach(t),
 		&pb.Caps{WireVersion: 1, UserAgent: "openaim/0.1"},
 		&pb.Rotate{OldKey: idKey(t, 1), NewKey: idKey(t, 2), IssuedAt: 5, Signature: make([]byte, 64)},
@@ -152,6 +153,8 @@ func TestValidation(t *testing.T) {
 		"short presence key":  &pb.BuddyAccept{PresenceKey: make([]byte, 31)},
 		"bad recovery key":    &pb.BuddyAccept{PresenceKey: make([]byte, 32), RecoveryKey: append([]byte{1}, make([]byte, 31)...)},
 		"accept, bad reach":   &pb.BuddyAccept{PresenceKey: make([]byte, 32), Reach: &pb.Reach{}},
+		"short beacon key":    &pb.BuddyAccept{PresenceKey: make([]byte, 32), BeaconKey: make([]byte, 31)},
+		"bad beacon key":      &pb.BuddyAccept{PresenceKey: make([]byte, 32), BeaconKey: append([]byte{1}, make([]byte, 31)...)},
 		"reach expired":       &pb.Reach{IssuedAt: 5, ExpiresAt: 5},
 		"reach, 5 IP hints":   &pb.Reach{ExpiresAt: 1, Ip: make([]*pb.IPHint, 5)},
 		"reach, no peer id":   &pb.Reach{ExpiresAt: 1, Ip: []*pb.IPHint{{}}},
@@ -247,6 +250,65 @@ func TestFirstContactVectorBodies(t *testing.T) {
 		}
 		if _, err := Unmarshal(in.Type, in.Body); err != nil {
 			t.Errorf("%s: %v", fc.Name, err)
+		}
+	}
+}
+
+// TestBeaconBudget checks that the largest valid PRESENCE fits a beacon
+// (spec/wire.md §12.2): 30 B of inner payload, so 23 B of body.
+func TestBeaconBudget(t *testing.T) {
+	_, b, err := Marshal(&pb.Presence{State: pb.PresenceState_PRESENCE_STATE_OFFLINE, IdleMinutes: MaxIdleMinutes,
+		AwayRev: 0xFFFFFFFF, MyMeshNode: 0xFFFFFFFF})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := frame.Inner{Type: frame.Presence, Time: 0xFFFFFFFF, Body: b}
+	if n := len(in.Marshal()); n > frame.BeaconMaxInner {
+		t.Fatalf("largest presence inner is %d B, a beacon carries %d", n, frame.BeaconMaxInner)
+	} else {
+		t.Logf("largest presence inner %d B (budget %d)", n, frame.BeaconMaxInner)
+	}
+}
+
+func TestBeaconVectorBodies(t *testing.T) {
+	raw, err := os.ReadFile("../../spec/vectors/beacon_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Beacons []struct {
+			Name       string `json:"name"`
+			Inner      string `json:"inner"`
+			State      uint32 `json:"state"`
+			Idle       uint32 `json:"idle_minutes"`
+			AwayRev    uint32 `json:"away_rev"`
+			MyMeshNode uint32 `json:"my_mesh_node"`
+		} `json:"beacons"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Beacons) == 0 {
+		t.Fatal("no beacon vectors")
+	}
+	for _, bv := range v.Beacons {
+		b, _ := hex.DecodeString(bv.Inner)
+		in, err := frame.ParseInner(b)
+		if err != nil || in.Type != frame.Presence {
+			t.Fatalf("%s: inner %v, type %v", bv.Name, err, in.Type)
+		}
+		m, err := Unmarshal(in.Type, in.Body)
+		if err != nil {
+			t.Fatalf("%s: %v", bv.Name, err)
+		}
+		p := m.(*pb.Presence)
+		if uint32(p.GetState()) != bv.State || p.GetIdleMinutes() != bv.Idle || p.GetAwayRev() != bv.AwayRev ||
+			p.GetMyMeshNode() != bv.MyMeshNode {
+			t.Errorf("%s: body decodes to %v", bv.Name, p)
+		}
+		// The protobuf encoding is the deterministic one.
+		if _, again, _ := Marshal(p); !bytes.Equal(again, in.Body) {
+			t.Errorf("%s: body isn't deterministically encoded", bv.Name)
 		}
 	}
 }
