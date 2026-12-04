@@ -35,19 +35,39 @@ type Message struct {
 	Attempts  int
 	AckedMask uint16
 	FragCount int
+	// Route is the route an outgoing message's latest send took: "direct",
+	// "relay", "mesh", or "" (not sent, or unknown).
+	Route string
+	// IPOnly: an outgoing message too long for the mesh, sealed in the IP
+	// layout (design §8.3). It never goes on the mesh, so with only a mesh
+	// route it waits for an IP route.
+	IPOnly bool
 }
 
-// SendLayout is the layout IMs are sealed in. Mesh frames fit every route,
-// so a queued IM can go out over IP or radio without being sealed again
-// (design §8.3).
+// SendLayout is the layout IMs are sealed in when they fit it. Mesh frames
+// fit every route, so a queued IM can go out over IP or radio without being
+// sealed again (design §8.3). Whether there is a radio doesn't matter: the
+// frames are sealed once and stored, so the layout is fixed when the IM is
+// sent, and an IM sealed for the mesh can fall back to it later. Longer IMs
+// are sealed in LongLayout.
 const SendLayout = frame.LayoutMesh
+
+// LongLayout is the layout of IMs too long for SendLayout: IP only (design
+// §8.3). They never go on the mesh; with only a mesh route to the buddy
+// they wait for an IP route, and the router says so (Message.IPOnly,
+// MessageUpdate.Waiting).
+const LongLayout = frame.LayoutIP
 
 // IMCapacity is the most bytes of text an IM sealed with seq carries in
 // SendLayout: the layout's capacity less the inner header, whose seq
 // varint takes a byte more past 127, 16383, ... A buddy's next IM gets at
-// least store.Buddy.SendSeq+1 (other content shares the counter).
-func IMCapacity(seq uint64) int {
-	return SendLayout.MaxInner() - len(frame.Inner{Type: frame.IM, Seq: seq}.Marshal())
+// least store.Buddy.SendSeq+1 (other content shares the counter). Longer
+// IMs are IP-only (LongLayout).
+func IMCapacity(seq uint64) int { return imCapacityIn(SendLayout, seq) }
+
+// imCapacityIn is IMCapacity in layout l.
+func imCapacityIn(l frame.Layout, seq uint64) int {
+	return l.MaxInner() - len(frame.Inner{Type: frame.IM, Seq: seq}.Marshal())
 }
 
 // Route is how a session with a buddy is up right now.
@@ -99,20 +119,25 @@ func (n *Node) SendIM(ctx context.Context, sel, text string) (Message, error) {
 	out, err := n.store.Enqueue(ctx, b.ID, func(seq uint64) (*frame.Sealed, frame.ContentType, error) {
 		sentAt, usedSeq = n.now(), seq
 		in := frame.Inner{Type: frame.IM, Flags: frame.FlagAckRequested, Time: frame.Timestamp(sentAt), Seq: seq, Body: []byte(text)}
-		s, err := frame.Seal(k, k.Tag(frame.Day(sentAt)), SendLayout, in.Marshal())
+		l := SendLayout
+		if len(text) > IMCapacity(seq) {
+			l = LongLayout // too long for the mesh: IP only
+		}
+		s, err := frame.Seal(k, k.Tag(frame.Day(sentAt)), l, in.Marshal())
 		return s, frame.IM, err
 	})
 	if errors.Is(err, frame.ErrTooLarge) {
-		return Message{}, fmt.Errorf("%w: IM of %d bytes is too long to send (the mesh layout carries %d)",
-			ErrInvalid, len(text), IMCapacity(usedSeq))
+		return Message{}, fmt.Errorf("%w: IM of %d bytes is too long to send (at most %d)",
+			ErrInvalid, len(text), imCapacityIn(LongLayout, usedSeq))
 	} else if errors.Is(err, store.ErrNotFound) {
 		return Message{}, fmt.Errorf("%w: %s", ErrUnknownBuddy, b.Key.KeyID()) // removed meanwhile
 	} else if err != nil {
 		return Message{}, err
 	}
 	m := Message{MsgID: out.MsgID, Buddy: b.Key, Direction: Outgoing, Text: text,
-		SentAt: frame.TimeOf(frame.Timestamp(sentAt)), State: out.State, Seq: out.Seq, FragCount: len(out.Frames)}
-	n.log.Debug("IM queued", "buddy", b.Key.KeyID(), "msg_id", out.MsgID, "frames", len(out.Frames))
+		SentAt: frame.TimeOf(frame.Timestamp(sentAt)), State: out.State, Seq: out.Seq, FragCount: len(out.Frames),
+		IPOnly: out.Layout == frame.LayoutIP}
+	n.log.Debug("IM queued", "buddy", b.Key.KeyID(), "msg_id", out.MsgID, "frames", len(out.Frames), "layout", out.Layout)
 	n.events.publish(Event{Kind: EventMessageQueued, Message: &m})
 	if s := n.net; s != nil {
 		s.queued(b.ID)
@@ -187,7 +212,8 @@ func incomingMessage(k identity.PublicKey, id frame.MsgID, in frame.Inner, at ti
 func outgoingMessage(k identity.PublicKey, o *store.Outgoing, inner frame.Inner) Message {
 	return Message{MsgID: o.MsgID, Buddy: k, Direction: Outgoing, Text: string(inner.Body),
 		SentAt: frame.TimeOf(inner.Time), State: o.State, Seq: inner.Seq,
-		Attempts: o.Attempts, AckedMask: o.AckedMask, FragCount: len(o.Frames)}
+		Attempts: o.Attempts, AckedMask: o.AckedMask, FragCount: len(o.Frames),
+		Route: o.SentRoute, IPOnly: o.Layout == frame.LayoutIP}
 }
 
 // openSealed decrypts a message we sealed, from its stored frames.

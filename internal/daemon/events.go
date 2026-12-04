@@ -7,6 +7,7 @@ import (
 
 	"github.com/aghman/openaim/internal/frame"
 	"github.com/aghman/openaim/internal/identity"
+	"github.com/aghman/openaim/internal/router"
 	"github.com/aghman/openaim/internal/store"
 )
 
@@ -53,7 +54,19 @@ type MessageUpdate struct {
 	AckedMask uint16 // bit i: fragment i acked
 	FragCount int
 	Attempts  int
+	// Route is the route the latest send took: "direct", "relay", "mesh",
+	// or "" (unknown, or not sent).
+	Route string
+	// Waiting, if set, says why the message isn't being sent although the
+	// buddy has a route; such an update changes nothing else.
+	// WaitingIPOnly is the only reason so far.
+	Waiting string
 }
+
+// WaitingIPOnly is MessageUpdate.Waiting for an IP-only message (too long
+// for the mesh, design §8.3) to a buddy we can reach only by mesh: it waits
+// for an IP route.
+const WaitingIPOnly = string(router.WaitIPOnly)
 
 // Event is one change inside the daemon. Exactly one of Buddy, Message,
 // Presence and Update is set, according to Kind (EventBuddyPresence also

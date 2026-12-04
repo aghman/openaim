@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/presence"
 	pb "github.com/aghman/openaim/internal/wirepb"
@@ -76,12 +78,18 @@ func (n *Node) Activity(at time.Time) error {
 }
 
 // sendPresence is the tracker's Sender: PRESENCE, no ACK requested, never
-// persisted, along the buddy's route.
+// persisted, along the buddy's route. It carries our radio's node number
+// (my_mesh_node, 0 without a radio), a mesh hint for the buddy (design
+// §7.1).
 func (s *netState) sendPresence(ctx context.Context, to presence.Recipient, p *pb.Presence) error {
 	k := to.Key()
 	id, err := s.idOf(ctx, k)
 	if err != nil {
 		return err
+	}
+	if node := s.radio.myNode(); node != p.GetMyMeshNode() {
+		p = proto.Clone(p).(*pb.Presence)
+		p.MyMeshNode = node
 	}
 	return s.sendOneOff(ctx, id, k, p)
 }

@@ -192,7 +192,7 @@ func TestEveryRPC(t *testing.T) {
 		sent.GetMessage().GetSeq() != 1 || sent.GetMessage().GetDirection() != pb.Direction_DIRECTION_OUTGOING {
 		t.Fatalf("sent %v", sent)
 	}
-	for _, bad := range []string{"", "clear\x1b[2J", "bell\a", "c1\u0085", strings.Repeat("x", 700)} {
+	for _, bad := range []string{"", "clear\x1b[2J", "bell\a", "c1\u0085", strings.Repeat("x", 70000)} {
 		_, err = c.SendIM(ctx, &pb.SendIMRequest{Buddy: "Bob", Text: bad})
 		wantCode(t, err, codes.InvalidArgument)
 	}

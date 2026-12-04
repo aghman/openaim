@@ -29,9 +29,18 @@ import (
 // presence doesn't flap; it is dropped when they go offline or move to a
 // new peer ID.
 
-// handleFrame is the one inbound path: HandleFrameFrom, and every frame
-// from the network (from is the sending peer, or "" when unknown).
+// handleFrame is handleFrameVia for frames handed in locally (HandleFrameFrom),
+// acked as if they came over IP.
 func (n *Node) handleFrame(ctx context.Context, transport string, from lpeer.ID, b []byte) (frame.Result, error) {
+	return n.handleFrameVia(ctx, transport, from, router.ViaIP, b)
+}
+
+// handleFrameVia is the one inbound path: HandleFrameFrom, and every frame
+// from the network and the radio. from is the sending peer over IP, or ""
+// (always, for the mesh: a radio's sender is unauthenticated, so it is
+// never a reachability hint); via is how the frame arrived, which decides
+// how the router acks it (design §8.8).
+func (n *Node) handleFrameVia(ctx context.Context, transport string, from lpeer.ID, via router.Arrival, b []byte) (frame.Result, error) {
 	kind := frameKindLabel(b)
 	n.met.framesIn.With(kind, transportLabel(transport)).Inc()
 	if len(b) > 0 && b[0]>>5 == frame.Version {
@@ -58,16 +67,15 @@ func (n *Node) handleFrame(ctx context.Context, transport string, from lpeer.ID,
 	}
 	if res.Status != frame.Delivered {
 		if s != nil {
-			s.rt.Received(ctx, id, res, router.ViaIP) // ACK what we hold
+			s.rt.Received(ctx, id, res, via) // ACK what we hold
 		}
 		return res, nil
 	}
 	handled, err := n.receiveMessage(ctx, k, id, res.Message)
 	if s != nil && handled {
 		// After the message is stored: an ACK means "kept", and the router
-		// applies ACK bodies itself. Frames come only over IP so far; the
-		// mesh wiring (openaim-2zy.9) passes how each one arrived.
-		s.rt.Received(ctx, id, res, router.ViaIP)
+		// applies ACK bodies itself.
+		s.rt.Received(ctx, id, res, via)
 	}
 	return res, err
 }
@@ -144,6 +152,12 @@ func (s *netState) receiveControl(_ context.Context, k identity.PublicKey, id in
 	}
 	switch v := msg.(type) {
 	case *pb.Presence:
+		// my_mesh_node is an authenticated mesh hint (design §7.1), whatever
+		// the tracker makes of the state.
+		if merr := s.rch.UpdateMesh(id, router.FromPresence, router.MeshHintFromPresence(v, m.Inner, 0), s.n.now()); merr != nil &&
+			!errors.Is(merr, router.ErrStaleHint) {
+			s.log.Debug("ignoring PRESENCE's mesh hint", "buddy", k.KeyID(), "err", merr)
+		}
 		err = s.pres.Received(k, presence.StampOf(m.Inner), v)
 	case *pb.AwayMsg:
 		err = s.pres.ReceivedAwayMsg(k, v)

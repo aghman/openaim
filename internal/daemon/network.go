@@ -131,6 +131,10 @@ type NetworkOptions struct {
 	// SweepInterval: partial messages and dedup entries are expired this
 	// often.
 	RedeliverInterval, SweepInterval time.Duration
+
+	// Radio, if set, keeps a Meshtastic radio connected and routes over the
+	// mesh too (net_radio.go, docs/mesh.md).
+	Radio *RadioOptions
 }
 
 func (o *NetworkOptions) defaults() {
@@ -166,6 +170,8 @@ type netState struct {
 	rch  *router.ReachTable
 	rt   *router.Router
 	pres *presence.Tracker
+	// radio is the Meshtastic radio, nil without one (net_radio.go).
+	radio *radioState
 
 	ctx       context.Context // ends at shutdown
 	cancel    context.CancelFunc
@@ -315,17 +321,28 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		return err
 	}
 	s.rch = router.NewReachTable()
-	if s.rt, err = router.New(router.Config{
+	rc := router.Config{
 		Store: n.store, Transport: router.SessionsTransport(s.sess), Reach: s.rch, Seal: s.sealAck,
 		OnEvent: s.onRouterEvent, Log: s.log.With("part", "router"),
 		AckTimeout: o.AckTimeout, MaxRetryDelay: o.MaxRetryDelay, AckDelay: o.AckDelay,
-	}); err != nil {
+	}
+	if o.Radio != nil {
+		if s.radio, err = newRadioState(s, *o.Radio); err != nil {
+			return fmt.Errorf("daemon: radio: %w", err)
+		}
+		rc.Mesh, rc.MeshTiming = s.radio, o.Radio.MeshTiming
+		s.rch.NodeDB, s.rch.HeardWindow = s.radio.nodeDB, o.Radio.HeardWindow
+	}
+	if s.rt, err = router.New(rc); err != nil {
 		return err
 	}
 	s.rch.OnChange = func(id int64) {
 		s.rt.RouteChanged(id)
 		s.routesMayHaveChanged(id)
 	}
+	// Every accepted mesh hint restarts the buddy's mesh rounds (design
+	// §7.2 rule 5).
+	s.rch.OnMeshChange = s.rt.MeshRouteChanged
 	own := n.Presence()
 	if s.pres, err = presence.New(presence.Config{
 		Sender: presence.SenderFunc(s.sendPresence), Log: s.log.With("part", "presence"),
@@ -369,6 +386,9 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		return err
 	}
 	s.registerNetMetrics(n.met.reg)
+	if s.radio != nil {
+		s.radio.registerMetrics(n.met.reg)
+	}
 	n.net = s
 
 	unsubRot := s.node.Subscribe(func(c ip.HostChange) {
@@ -393,9 +413,13 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	go s.presenceEventLoop()
 	go s.lookupLoop()
 	go s.maintenanceLoop()
+	if s.radio != nil {
+		s.wg.Add(1)
+		go s.radio.run(s.ctx)
+	}
 	s.goBackground(s.announceAll)
 	s.log.Info("network up", "peer_id", s.node.ID(), "public", o.Public,
-		"bootstrap", len(s.cfg.Bootstrap), "relays", len(s.cfg.Relays), "dht_mode", dhtMode)
+		"bootstrap", len(s.cfg.Bootstrap), "relays", len(s.cfg.Relays), "dht_mode", dhtMode, "radio", o.Radio != nil)
 	return nil
 }
 
@@ -596,13 +620,17 @@ func (s *netState) sendLater(id int64, k identity.PublicKey, m proto.Message) {
 // ---- what we tell others about ourselves
 
 // reachBody is our REACH now: the current peer ID and its addresses, relay
-// circuits first.
+// circuits first, and our radio's node number (design §7.1), if we have a
+// radio. A REACH without one tells buddies we have none.
 func (s *netState) reachBody() *pb.Reach {
 	c := s.node.Current()
 	now := s.n.now()
 	ts := frame.Timestamp(now)
 	r := &pb.Reach{Seq: s.nextSeq(), IssuedAt: ts, ExpiresAt: frame.Timestamp(now.Add(OurReachTTL)),
 		Ip: []*pb.IPHint{{PeerId: []byte(c.ID)}}}
+	if node := s.radio.myNode(); node != 0 {
+		r.Mesh = &pb.MeshHint{NodeNum: node}
+	}
 	for _, a := range pickAddrs(c.ID, s.node.Addrs()) {
 		r.Ip[0].Addrs = append(r.Ip[0].Addrs, a.Bytes())
 	}
@@ -726,8 +754,14 @@ func (s *netState) announceSoon() {
 
 // ---- reachability
 
-// updateReach feeds a buddy's authenticated REACH to the reach table.
+// updateReach feeds a buddy's authenticated REACH to the reach table: its
+// IP hint, and its mesh hint (a REACH without one says the buddy has no
+// radio).
 func (s *netState) updateReach(id int64, k identity.PublicKey, r *pb.Reach) {
+	if err := s.rch.UpdateMesh(id, router.FromReach, router.MeshHintFromReach(r), s.n.now()); err != nil &&
+		!errors.Is(err, router.ErrStaleHint) {
+		s.log.Debug("ignoring REACH's mesh hint", "buddy", k.KeyID(), "err", err)
+	}
 	h, ok := router.HintFromReach(r)
 	if !ok {
 		return
@@ -818,7 +852,7 @@ func (s *netState) inboundLoop() {
 	defer s.wg.Done()
 	ctx := context.Background() // finish each frame even while stopping
 	for f := range s.sess.Inbound() {
-		if _, err := s.n.handleFrame(ctx, "ip", f.Peer, f.Frame); err != nil {
+		if _, err := s.n.handleFrameVia(ctx, "ip", f.Peer, router.ViaIP, f.Frame); err != nil {
 			s.log.Debug("dropped an inbound frame", "peer", f.Peer, "path", f.Path, "err", err)
 		}
 	}
@@ -860,6 +894,7 @@ func (s *netState) publishUpdate(e router.Event) {
 	}
 	s.n.events.publish(Event{Kind: EventMessageUpdated, Update: &MessageUpdate{
 		MsgID: e.MsgID, Buddy: k, State: DeliveryState(e.State), AckedMask: e.AckedMask, FragCount: e.FragCount, Attempts: e.Attempts,
+		Route: e.Route, Waiting: string(e.Waiting),
 	}})
 }
 
