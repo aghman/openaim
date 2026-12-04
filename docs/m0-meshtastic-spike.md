@@ -11,7 +11,8 @@ over USB serial or TCP on a private PortNum, and measures the numbers the design
 | `internal/transport/mesh/stream.go` | Client-API framing: `0x94 0xC3` + 16-bit length + protobuf. Resyncs on noise and surfaces firmware log text. Fuzzed. |
 | `internal/transport/mesh/client.go` | Session with the `want_config` handshake, config snapshot, send with queue-status and routing-ack tracking, and heartbeat. |
 | `internal/transport/mesh/conn.go` | Serial (115200 8N1 plus a wake sequence) and TCP (port 4403) connections. |
-| `internal/transport/mesh/meshtest` | In-memory fake radio for tests. It does the handshake, sends QueueStatus, and answers with acks, NAKs and TOO_LARGE. |
+| `internal/transport/mesh/radio.go`, `channel.go`, `open.go` | The OpenAIM mesh transport built on the client (openaim-2zy.7): one frame per packet on a private PortNum, DMs with firmware `want_ack`, broadcasts on the OpenAIM channel, TX-queue backpressure, telemetry, NodeDB lookups, channel creation over admin messages, setup warnings, and reboot/disconnect reporting. |
+| `internal/transport/mesh/meshtest` | In-memory fake radio for tests. It does the handshake, sends QueueStatus, and answers with acks, NAKs and TOO_LARGE. `FakeMesh` connects several fake radios: topology, seeded per-link loss, flooding with hop limits and rebroadcast modes, DM acks and retries. |
 | `internal/meshpb` | Go code generated from `meshtastic/protobufs` **v2.8.3** (submodule in `third_party/`). Regenerate with `scripts/gen-meshpb.sh`. |
 | `cmd/meshspike` | The measurement tool. |
 | `cmd/fakeradio` | Serves the fake radio over TCP, so you can try `meshspike` without hardware. |

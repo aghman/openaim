@@ -117,6 +117,11 @@ type SendRequest struct {
 	Payload  []byte
 	WantAck  bool
 	HopLimit uint32 // 0 = firmware default
+	// WantResponse sets Data.want_response (e.g. admin get requests).
+	WantResponse bool
+	// ID is the packet ID to use; 0 picks a random one. Callers that must
+	// match a reply by request_id set it so they can register before sending.
+	ID uint32
 }
 
 // AckKind classifies the first routing response to a sent packet.
@@ -153,10 +158,23 @@ type Result struct {
 	SentAt   time.Time
 	QueuedAt time.Time // zero if no QueueStatus arrived
 	QueueRes int32     // QueueStatus.res; 0 = accepted
-	AckAt    time.Time // zero if no routing response arrived
-	Ack      AckKind
-	AckFrom  uint32
-	Reason   pb.Routing_Error
+	// QueueFree and QueueMaxlen are the radio's TX queue as reported in the
+	// QueueStatus for this packet.
+	QueueFree   uint32
+	QueueMaxlen uint32
+
+	// The first routing response.
+	AckAt   time.Time // zero if no routing response arrived
+	Ack     AckKind
+	AckFrom uint32
+	Reason  pb.Routing_Error
+
+	// The final routing response: a destination ack or a NAK. An implicit ack
+	// is not final: for a DM the destination's own ack (or a NAK) may follow.
+	FinalAt     time.Time // zero until one arrives
+	Final       AckKind
+	FinalFrom   uint32
+	FinalReason pb.Routing_Error
 }
 
 // Pending tracks a packet after Send.
@@ -164,6 +182,7 @@ type Pending struct {
 	ID     uint32
 	queued chan struct{}
 	done   chan struct{}
+	final  chan struct{}
 
 	mu  sync.Mutex
 	res Result
@@ -174,6 +193,10 @@ func (p *Pending) Queued() <-chan struct{} { return p.queued }
 
 // Done is closed when the first routing response (ack or NAK) arrives.
 func (p *Pending) Done() <-chan struct{} { return p.done }
+
+// Final is closed when a final routing response (destination ack or NAK)
+// arrives. An implicit ack closes Done but not Final.
+func (p *Pending) Final() <-chan struct{} { return p.final }
 
 // Result returns a copy of what has been observed so far.
 func (p *Pending) Result() Result {
@@ -280,8 +303,11 @@ func (c *Client) Snapshot() Snapshot {
 // Send hands a Data packet to the radio and returns a tracker for its queue
 // status and routing response.
 func (c *Client) Send(req SendRequest) (*Pending, error) {
-	id := randUint32()
-	p := &Pending{ID: id, queued: make(chan struct{}), done: make(chan struct{})}
+	id := req.ID
+	if id == 0 {
+		id = randUint32()
+	}
+	p := &Pending{ID: id, queued: make(chan struct{}), done: make(chan struct{}), final: make(chan struct{})}
 	p.res.ID = id
 
 	pkt := &pb.MeshPacket{
@@ -291,12 +317,17 @@ func (c *Client) Send(req SendRequest) (*Pending, error) {
 		WantAck:  req.WantAck,
 		HopLimit: req.HopLimit,
 		PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
-			Portnum: req.PortNum,
-			Payload: req.Payload,
+			Portnum:      req.PortNum,
+			Payload:      req.Payload,
+			WantResponse: req.WantResponse,
 		}},
 	}
 
 	c.mu.Lock()
+	if _, dup := c.pending[id]; dup {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mesh: packet ID %08x already pending", id)
+	}
 	c.pending[id] = p
 	c.mu.Unlock()
 
@@ -316,6 +347,36 @@ func (c *Client) Forget(p *Pending) { c.forget(p.ID) }
 func (c *Client) forget(id uint32) {
 	c.mu.Lock()
 	delete(c.pending, id)
+	c.mu.Unlock()
+}
+
+// Closed is closed when the connection to the radio has gone (read error,
+// EOF or Close).
+func (c *Client) Closed() <-chan struct{} { return c.closed }
+
+// Err returns why the connection closed: nil while it is open and after a
+// clean EOF or Close.
+func (c *Client) Err() error {
+	select {
+	case <-c.closed:
+		return c.readErr
+	default:
+		return nil
+	}
+}
+
+// MyNodeNum returns the local node number from the handshake.
+func (c *Client) MyNodeNum() uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.snap.MyInfo.GetMyNodeNum()
+}
+
+// setChannel records a channel's new settings in the snapshot (after we
+// changed it with an admin message: the radio doesn't resend it).
+func (c *Client) setChannel(ch *pb.Channel) {
+	c.mu.Lock()
+	c.snap.Channels[ch.GetIndex()] = ch
 	c.mu.Unlock()
 }
 
@@ -439,6 +500,8 @@ func (c *Client) onQueueStatus(now time.Time, qs *pb.QueueStatus) {
 	}
 	p.res.QueuedAt = now
 	p.res.QueueRes = qs.GetRes()
+	p.res.QueueFree = qs.GetFree()
+	p.res.QueueMaxlen = qs.GetMaxlen()
 	close(p.queued)
 }
 
@@ -460,23 +523,35 @@ func (c *Client) onPacket(now time.Time, pkt *pb.MeshPacket) {
 		return
 	}
 
+	reason := r.GetErrorReason()
+	kind := AckDestination
+	switch {
+	case reason != pb.Routing_NONE:
+		kind = AckNak
+	case pkt.GetFrom() == me || pkt.GetFrom() == 0:
+		// from 0 is a locally generated packet that hasn't been stamped.
+		kind = AckImplicit
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.res.AckAt.IsZero() {
-		return // only the first response counts
+	if !p.res.FinalAt.IsZero() {
+		return
 	}
-	p.res.AckAt = now
-	p.res.AckFrom = pkt.GetFrom()
-	p.res.Reason = r.GetErrorReason()
-	switch {
-	case p.res.Reason != pb.Routing_NONE:
-		p.res.Ack = AckNak
-	case pkt.GetFrom() == me:
-		p.res.Ack = AckImplicit
-	default:
-		p.res.Ack = AckDestination
+	if p.res.AckAt.IsZero() {
+		p.res.AckAt = now
+		p.res.AckFrom = pkt.GetFrom()
+		p.res.Reason = reason
+		p.res.Ack = kind
+		close(p.done)
 	}
-	close(p.done)
+	if kind != AckImplicit {
+		p.res.FinalAt = now
+		p.res.FinalFrom = pkt.GetFrom()
+		p.res.FinalReason = reason
+		p.res.Final = kind
+		close(p.final)
+	}
 }
 
 func (c *Client) emit(e Event) {
