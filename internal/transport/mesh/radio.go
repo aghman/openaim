@@ -445,11 +445,32 @@ func (r *Radio) Nodes() []NodeStatus {
 // is non-nil only if the frame never reached the radio's TX queue (oversize,
 // refused, connection gone) or ctx ended; then res says what is known.
 func (r *Radio) SendDM(ctx context.Context, node uint32, frame []byte) (DMResult, error) {
+	dm, err := r.StartDM(ctx, node, frame)
+	if err != nil {
+		return DMResult{}, err
+	}
+	return dm.Wait(ctx)
+}
+
+// PendingDM is a DM the radio has queued, awaiting the firmware's answer.
+type PendingDM struct {
+	r    *Radio
+	p    *Pending
+	once sync.Once
+}
+
+// StartDM hands one frame to the radio as a DM to node with firmware
+// want_ack, and returns once the radio has queued it (or NAKed it first).
+// It doesn't wait for the destination's ack: call Wait for that. This lets
+// a caller that paces the radio (the airtime governor) release the next
+// frame while the firmware is still retrying this one. The error is as for
+// SendDM's.
+func (r *Radio) StartDM(ctx context.Context, node uint32, frame []byte) (*PendingDM, error) {
 	if node == BroadcastAddr || node == 0 || node == r.myNode {
-		return DMResult{}, fmt.Errorf("%w: %08x", ErrBadDestination, node)
+		return nil, fmt.Errorf("%w: %08x", ErrBadDestination, node)
 	}
 	if len(frame) > r.cfg.MaxFrame {
-		return DMResult{}, fmt.Errorf("%w: %d > %d bytes", ErrFrameOversize, len(frame), r.cfg.MaxFrame)
+		return nil, fmt.Errorf("%w: %d > %d bytes", ErrFrameOversize, len(frame), r.cfg.MaxFrame)
 	}
 	ch := uint32(0)
 	if idx, ok := r.ChannelIndex(); ok && !r.cfg.DMOnPrimary {
@@ -459,10 +480,17 @@ func (r *Radio) SendDM(ctx context.Context, node uint32, frame []byte) (DMResult
 		To: node, Channel: ch, PortNum: r.cfg.PortNum, Payload: frame, WantAck: true, HopLimit: r.cfg.HopLimit,
 	})
 	if err != nil {
-		return DMResult{}, err
+		return nil, err
 	}
-	defer r.c.Forget(p)
+	return &PendingDM{r: r, p: p}, nil
+}
 
+// Wait waits for the firmware's answer to the DM: the destination's ack, a
+// NAK, or DMTimeout. The error is non-nil only if ctx ended or the Radio
+// stopped first; the result then says what is known. Call it once.
+func (d *PendingDM) Wait(ctx context.Context) (DMResult, error) {
+	r, p := d.r, d.p
+	defer d.Close()
 	timer := time.NewTimer(r.cfg.DMTimeout)
 	defer timer.Stop()
 	var werr error
@@ -487,6 +515,10 @@ func (r *Radio) SendDM(ctx context.Context, node uint32, frame []byte) (DMResult
 	}
 	return out, werr
 }
+
+// Close stops tracking the DM without waiting for its answer. Wait calls
+// it; call it only for a PendingDM that won't be waited for.
+func (d *PendingDM) Close() { d.once.Do(func() { d.r.c.Forget(d.p) }) }
 
 // SendDMs sends frames to node one at a time, stopping at the first frame
 // that isn't delivered. It returns the results so far.
