@@ -9,11 +9,19 @@ The daemon owns the transports and the crypto. The `Tracker` only sees:
 | Input | Meaning |
 |-------|---------|
 | `SetBuddies` / `AddBuddy` / `RemoveBuddy` | the accepted set. Every other input naming a buddy outside it returns `ErrNotAccepted` and nothing is sent to them (§5.4). |
-| `SessionUp(buddy, peer)` / `SessionDown(buddy, peer)` | `ip.Sessions` Up/Down events, after the daemon has attributed the peer to a buddy |
+| `SessionUp(buddy, peer)` / `SessionDown(buddy, peer)` | `ip.Sessions` Up/Down events, after the daemon has attributed the peer to a buddy. `SessionPeers()` lists the sessions presence has as up, per buddy. |
 | `Received(buddy, stamp, *Presence)` | an authenticated PRESENCE (after AEAD, window and dedup checks) |
 | `ReceivedLive(buddy, stamp, *Presence)` | the same, for a PRESENCE that is itself proof the buddy is reachable now (M2 mesh beacons; unused until then) |
 | `ReceivedAwayMsg(buddy, *AwayMsg)` | the reply to a fetch |
 | `Set` / `SetState` / `SetAwayMessage` / `SetMeshNode` / `Activity` | our own state |
+
+The daemon tells presence about a session only while its peer is attributed to the buddy, so it must not miss
+an end (openaim-nxb.67): a Down that never arrives means the grace never starts, and the buddy is shown online
+until the heartbeat timeout.
+
+- `ip.Sessions` drops events when its queue is full (`EventDrops`). When the count has risen, the daemon's session
+  event loop waits until the queue is empty, then compares the sessions that are up (`Sessions.Peers`) with what
+  it has learned from events and with what presence has (`SessionPeers`), and makes up the missing Ups and Downs.
 
 Outputs: PRESENCE bodies through `Sender.SendPresence(ctx, Recipient, *Presence)`, where only the
 Tracker can make a `Recipient`, and only for an accepted buddy. `Events()` gives buddy `Transition`s,

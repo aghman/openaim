@@ -494,6 +494,22 @@ func TestLivePresenceWithoutSessionStartsNoGrace(t *testing.T) {
 	wantTransition(t, h.transitions(), Online, Offline, ReasonTimeout)
 }
 
+// SessionPeers lists every accepted buddy with the sessions presence has
+// as up for them.
+func TestSessionPeers(t *testing.T) {
+	h := newHarness(t, nil)
+	h.must(h.tr.SetBuddies([]identity.PublicKey{alice, bob}))
+	h.must(h.tr.SessionUp(alice, "p2"))
+	h.must(h.tr.SessionUp(alice, "p1"))
+	h.must(h.tr.SessionUp(alice, "p3"))
+	h.must(h.tr.SessionDown(alice, "p3"))
+	h.tr.SessionUp(stranger, "px")
+	got := h.tr.SessionPeers()
+	if len(got) != 2 || !slices.Equal(got[alice], []string{"p1", "p2"}) || got[bob] == nil || len(got[bob]) != 0 {
+		t.Fatalf("SessionPeers = %v", got)
+	}
+}
+
 // A relay reset with a PRESENCE in the gap still doesn't flap: the session
 // coming back cancels the grace.
 func TestRelayResetWithPresenceInGapDoesNotFlap(t *testing.T) {

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -267,40 +268,121 @@ func (s *netState) sessionUpIfUp(k identity.PublicKey, p lpeer.ID) {
 
 // sessionEventLoop feeds session Up/Down events to the reach table and,
 // for attributed peers, to presence.
+//
+// ip.Sessions drops events when its queue is full (counted in
+// SessionStats.EventDrops), and a dropped Down would leave presence with a
+// dead session up and no door-close grace ever started (openaim-nxb.67).
+// So when the count has risen, the loop resyncs with the sessions as they
+// are (resyncSessions). It waits until the queue is empty: every event
+// still to come was then emitted after the drops, so it is newer than what
+// was lost, and handling it after the resync can't undo it. The count is
+// read before the queue's length, so that a drop it includes was made with
+// the queue full, and everything in the queue then has been taken by the
+// time it is empty. A drop after the read makes the next check resync again.
 func (s *netState) sessionEventLoop() {
 	defer s.wg.Done()
 	relayed := map[lpeer.ID]bool{} // sessions up, and whether over a relay
-	for e := range s.sess.Events() {
+	var synced uint64              // the EventDrops count last resynced after
+	events := s.sess.Events()
+	for e := range events {
 		if h := s.onSessionEvent.Load(); h != nil {
 			(*h)(e)
 		}
-		s.mu.Lock()
-		if !e.Up {
-			delete(s.upSince, e.Peer)
-		} else if _, was := s.upSince[e.Peer]; !was {
-			s.upSince[e.Peer] = e.At
+		s.handleSessionEvent(e, relayed)
+		if d := s.sess.Stats().EventDrops; d != synced && len(events) == 0 {
+			s.log.Info("session events were dropped; resyncing", "dropped", d-synced)
+			s.resyncSessions(relayed)
+			synced = d
 		}
-		s.mu.Unlock()
-		if e.Up {
-			relayed[e.Peer] = e.Relayed
-			if e.Relayed {
-				s.met.sessionUps.With("relay").Inc()
-			} else {
-				s.met.sessionUps.With("direct").Inc()
-			}
-			s.rch.SessionUp(e.Peer)
-		} else {
-			if r, up := relayed[e.Peer]; up {
-				if r {
-					s.met.relayResets.Inc()
-				}
-				delete(relayed, e.Peer)
-			}
-			s.rch.SessionDown(e.Peer)
-		}
-		s.tellPresence(e)
-		s.routesMayHaveChanged() // up, down, or a relay ↔ direct migration
 	}
+}
+
+// resyncSessions brings what the loop has learned from session events (the
+// reach table, upSince, relayed, presence) back in line with the sessions
+// that are up now, after events were dropped: a Down or an Up is made up
+// for each session the loop has wrong, and presence is resynced.
+func (s *netState) resyncSessions(relayed map[lpeer.ID]bool) {
+	now := time.Now()
+	up := map[lpeer.ID]ip.PeerSession{}
+	for _, ps := range s.sess.Peers() {
+		if ps.Up {
+			up[ps.Peer] = ps
+		}
+	}
+	for p := range relayed {
+		if _, ok := up[p]; !ok {
+			s.handleSessionEvent(ip.SessionEvent{Peer: p, Reason: "resync", At: now}, relayed)
+		}
+	}
+	for p, ps := range up {
+		if r, ok := relayed[p]; !ok || r != ps.Relayed {
+			s.handleSessionEvent(ip.SessionEvent{Peer: p, Up: true, Path: ps.Path, Relayed: ps.Relayed, Reason: "resync", At: now}, relayed)
+		}
+	}
+	s.resyncPresence()
+}
+
+// resyncPresence makes the sessions presence has as up for each accepted
+// buddy the ones that are: up now, with a peer attributed to the buddy
+// (peerOf, what tellPresence goes by). Ordered with tellPresence and
+// sessionUpIfUp by sessPresMu.
+func (s *netState) resyncPresence() {
+	s.sessPresMu.Lock()
+	defer s.sessPresMu.Unlock()
+	up := map[lpeer.ID]bool{}
+	for _, ps := range s.sess.Peers() {
+		if ps.Up {
+			up[ps.Peer] = true
+		}
+	}
+	s.mu.Lock()
+	owner := maps.Clone(s.peerOf)
+	s.mu.Unlock()
+	have := s.pres.SessionPeers()
+	for k, ps := range have {
+		for _, p := range ps {
+			if id := lpeer.ID(p); !up[id] || owner[id] != k {
+				s.pres.SessionDown(k, p)
+			}
+		}
+	}
+	for p, k := range owner {
+		if ps, accepted := have[k]; accepted && up[p] && !slices.Contains(ps, string(p)) {
+			s.pres.SessionUp(k, string(p))
+		}
+	}
+}
+
+// handleSessionEvent applies one session event, taken from the queue or
+// made up by resyncSessions. relayed is the loop's: the sessions it has as
+// up, and whether over a relay.
+func (s *netState) handleSessionEvent(e ip.SessionEvent, relayed map[lpeer.ID]bool) {
+	s.mu.Lock()
+	if !e.Up {
+		delete(s.upSince, e.Peer)
+	} else if _, was := s.upSince[e.Peer]; !was {
+		s.upSince[e.Peer] = e.At
+	}
+	s.mu.Unlock()
+	if e.Up {
+		relayed[e.Peer] = e.Relayed
+		if e.Relayed {
+			s.met.sessionUps.With("relay").Inc()
+		} else {
+			s.met.sessionUps.With("direct").Inc()
+		}
+		s.rch.SessionUp(e.Peer)
+	} else {
+		if r, up := relayed[e.Peer]; up {
+			if r {
+				s.met.relayResets.Inc()
+			}
+			delete(relayed, e.Peer)
+		}
+		s.rch.SessionDown(e.Peer)
+	}
+	s.tellPresence(e)
+	s.routesMayHaveChanged() // up, down, or a relay ↔ direct migration
 }
 
 // tellPresence tells presence about a session event, if its peer is

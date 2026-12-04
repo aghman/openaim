@@ -342,6 +342,25 @@ func (t *Tracker) SessionDown(k identity.PublicKey, peer string) error {
 	return nil
 }
 
+// SessionPeers returns, for every accepted buddy, the peers of the sessions
+// presence has as up for them (SessionUp without a later SessionDown), so
+// the daemon can compare them with the sessions that really are up after
+// it may have missed an event.
+func (t *Tracker) SessionPeers() map[identity.PublicKey][]string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make(map[identity.PublicKey][]string, len(t.buddies))
+	for k, b := range t.buddies {
+		ps := make([]string, 0, len(b.peers))
+		for p := range b.peers {
+			ps = append(ps, p)
+		}
+		slices.Sort(ps)
+		out[k] = ps
+	}
+	return out
+}
+
 // ---- Inbound ----
 
 // Received applies a PRESENCE body from buddy k. The caller guarantees it

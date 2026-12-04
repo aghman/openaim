@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	lpeer "github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 
@@ -509,4 +512,131 @@ func TestNetworkSessionDownBetweenCheckAndTell(t *testing.T) {
 		st, _ := a.net.pres.Buddy(bKey)
 		return !st.Connected && st.InGrace
 	})
+}
+
+// openStranger opens a /openaim/msg/1 stream to d through the relay from a
+// new host that is no buddy of d's, so d has a session up with it. Closing
+// the host takes the session down.
+func openStranger(t *testing.T, d *netDaemon) host.Host {
+	t.Helper()
+	h, err := ip.NewHost(ip.HostOptions{Listen: []string{"/ip4/127.0.0.1/tcp/0"}, Resolver: nettest.Resolver()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close() })
+	st := d.Network()
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := h.Connect(cctx, lpeer.AddrInfo{ID: st.PeerID, Addrs: st.Circuits}); err != nil {
+		t.Fatal(err)
+	}
+	ns, err := h.NewStream(network.WithAllowLimitedConn(cctx, "test"), st.PeerID, ip.MsgProtocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A frame d drops (it isn't one of ours) gets the stream negotiated.
+	if err := ip.WriteFrame(ns, []byte{0xFF}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the stranger's session up", func() bool {
+		ps, ok := d.net.sess.Peer(h.ID())
+		return ok && ps.Up
+	})
+	return h
+}
+
+// TestNetworkSessionDownDropped: the session event queue is full when a
+// buddy's session goes down, so ip.Sessions drops the Down. The daemon
+// notices the drop and resyncs with the sessions that are up: presence
+// still starts the door-close grace and shows the buddy offline at its
+// end, not at the heartbeat timeout (openaim-nxb.67). The queue holds one
+// event; a's session event loop is held on one stranger's Down while
+// another's fills the queue, then b's network goes.
+func TestNetworkSessionDownDropped(t *testing.T) {
+	r := nettest.StartRelay(t, nil)
+	const buddyTimeout = 30 * time.Second
+	a := newNetDaemon(t, "alice", r, func(o *NetworkOptions) {
+		o.BuddyTimeout = buddyTimeout
+		o.Sessions.EventQueueLen = 1
+	})
+	b := newNetDaemon(t, "bob", r, func(o *NetworkOptions) { o.HeartbeatInterval, o.BuddyTimeout = time.Hour, 3*time.Hour })
+	befriend(t, a, b)
+	bKey, bPeer := b.Identity(), b.net.node.ID()
+	waitUntil(t, "a's session with b up and told", func() bool {
+		ps, ok := a.net.sess.Peer(bPeer)
+		st, _ := a.net.pres.Buddy(bKey)
+		return ok && ps.Up && st.Connected
+	})
+
+	var mu sync.Mutex
+	var seen []ip.SessionEvent
+	var hold lpeer.ID
+	held, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) }) // before the daemons stop
+	onEvent := func(e ip.SessionEvent) {
+		mu.Lock()
+		seen = append(seen, e)
+		h := hold
+		mu.Unlock()
+		if h != "" && e.Peer == h && !e.Up {
+			close(held)
+			<-release
+		}
+	}
+	a.net.onSessionEvent.Store(&onEvent)
+	tookUp := func(p lpeer.ID) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.ContainsFunc(seen, func(e ip.SessionEvent) bool { return e.Peer == p && e.Up })
+	}
+	s1, s2 := openStranger(t, a), openStranger(t, a)
+	waitUntil(t, "a's loop to take the strangers' Ups", func() bool { return tookUp(s1.ID()) && tookUp(s2.ID()) })
+
+	// The loop holds on s1's Down; s2's fills the queue.
+	mu.Lock()
+	hold = s1.ID()
+	mu.Unlock()
+	s1.Close()
+	select {
+	case <-held:
+	case <-time.After(20 * time.Second):
+		t.Fatal("a's loop never took s1's Down")
+	}
+	s2.Close()
+	waitUntil(t, "s2's session down", func() bool {
+		ps, ok := a.net.sess.Peer(s2.ID())
+		return !ok || !ps.Up
+	})
+	drops := a.net.sess.Stats().EventDrops
+	ia := a.mark()
+	start := time.Now()
+	b.net.sess.Close() // no OFFLINE presence goes out
+	b.net.node.Close()
+	waitUntil(t, "a's session with b down", func() bool {
+		ps, ok := a.net.sess.Peer(bPeer)
+		return !ok || !ps.Up
+	})
+	if d := a.net.sess.Stats().EventDrops; d == drops {
+		t.Fatal("b's Down was not dropped")
+	}
+	releaseOnce.Do(func() { close(release) })
+
+	i := a.waitEvent(ia, "bob offline", presenceOf(bKey, Offline))
+	e := a.eventsSince(i - 1)[0]
+	if !e.BuddyPresence.DoorClose() || e.BuddyPresence.Reason != "door-close" {
+		t.Fatalf("bob went offline with %+v", e.BuddyPresence)
+	}
+	if d := time.Since(start); d < a.opts.PresenceGrace || d >= buddyTimeout {
+		t.Fatalf("offline after %v: want the %v grace, before the %v timeout", d, a.opts.PresenceGrace, buddyTimeout)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.ContainsFunc(seen, func(e ip.SessionEvent) bool { return e.Peer == bPeer && !e.Up }) {
+		t.Fatal("a's loop took b's Down: nothing was resynced")
+	}
+	// The reach table was resynced too: no live route to b.
+	if a.net.liveRoute(mustBuddy(t, a.Node, bKey).ID) {
+		t.Fatal("a still has a live route to b")
+	}
 }
