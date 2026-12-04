@@ -11,6 +11,7 @@ The daemon owns the transports and the crypto. The `Tracker` only sees:
 | `SetBuddies` / `AddBuddy` / `RemoveBuddy` | the accepted set. Every other input naming a buddy outside it returns `ErrNotAccepted` and nothing is sent to them (§5.4). |
 | `SessionUp(buddy, peer)` / `SessionDown(buddy, peer)` | `ip.Sessions` Up/Down events, after the daemon has attributed the peer to a buddy |
 | `Received(buddy, stamp, *Presence)` | an authenticated PRESENCE (after AEAD, window and dedup checks) |
+| `ReceivedLive(buddy, stamp, *Presence)` | the same, for a PRESENCE that is itself proof the buddy is reachable now (M2 mesh beacons; unused until then) |
 | `ReceivedAwayMsg(buddy, *AwayMsg)` | the reply to a fetch |
 | `Set` / `SetState` / `SetAwayMessage` / `SetMeshNode` / `Activity` | our own state |
 
@@ -43,14 +44,25 @@ buddy online by itself.
 
 | Event | Effect |
 |-------|--------|
-| PRESENCE ONLINE/AWAY (newer stamp) | state, idle, away rev and mesh node are updated; any grace is cancelled; the heartbeat deadline moves to now + 10 min |
+| PRESENCE ONLINE/AWAY (newer stamp) | state, idle, away rev and mesh node are updated; the heartbeat deadline moves to now + 10 min. A running grace is left alone (see below). |
 | PRESENCE OFFLINE | OFFLINE, `signed-off` |
 | last session Down while shown online | the grace starts (3 min) |
-| a session Up or a PRESENCE within the grace | the grace is cancelled. No transition, so a relay reset doesn't flap. |
+| a session Up, or a `ReceivedLive` PRESENCE, within the grace | the grace is cancelled. No transition, so a relay reset doesn't flap. |
 | grace expires | OFFLINE, `door-close` |
 | no PRESENCE for 2.5 × 4 min = 10 min | OFFLINE, `heartbeat-timeout` |
 | removed from the accepted set | OFFLINE, `removed`, then forgotten |
 
+- **A PRESENCE is not proof of life:** it says what the buddy's state was when they sent it. One that was in
+  flight when their network vanished (a crash, a pulled cable) arrives after their session went down. So a
+  PRESENCE through `Received` cancels nothing: the grace only runs while no session with the buddy is up
+  (`SessionUp` without a later `SessionDown`), and with none up the body's state is applied (away → online, say)
+  while the grace keeps running. A session coming back cancels it. Before, such a late PRESENCE cancelled the
+  grace and left the buddy shown online until the heartbeat timeout.
+- **Mesh (M2):** a mesh beacon heard over the radio *is* proof the buddy is there now. The daemon will hand those
+  to `ReceivedLive`, which also cancels a running grace, so a buddy whose IP session went down but who is still
+  on the mesh isn't shown offline. Bodies that came over IP, or that may have been held on the way (a mailbox),
+  go to `Received`. A buddy reachable only over the mesh has no session, so no grace ever starts for them; only
+  the heartbeat timeout (beacons as heartbeats) shows them offline.
 - **Stale bodies:** a PRESENCE whose `(timestamp, seq)` is not after the last applied one returns `ErrStale`.
   One exception: once a buddy has been OFFLINE for longer than the grace, any stamp is accepted again, so a
   buddy whose clock stepped back recovers. Replays are already stopped by the frame layer's dedup.

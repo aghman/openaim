@@ -383,13 +383,61 @@ func TestDoorCloseAfterGrace(t *testing.T) {
 	}
 }
 
-func TestPresenceDuringGraceCancelsIt(t *testing.T) {
+// A PRESENCE that was in flight when the buddy's network vanished (a crash)
+// arrives after their session went down. Its state is applied, but it is no
+// proof they are still there: the grace keeps running and the door closes
+// on time, not at the heartbeat timeout (openaim-nxb.63).
+func TestPresenceInFlightAfterDownKeepsGrace(t *testing.T) {
+	h := newHarness(t, nil)
+	h.online(alice)
+	h.must(h.tr.SessionDown(alice, "peer-"+alice.KeyID()))
+	down := h.clk.Now()
+	h.advance(time.Second)
+	if err := h.recv(alice, pb.PresenceState_PRESENCE_STATE_AWAY, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	wantTransition(t, h.transitions(), Online, Away, ReasonPresence)
+	if s := h.status(alice); !s.InGrace || s.Connected {
+		t.Fatalf("after the in-flight PRESENCE: %+v", s)
+	}
+	h.advance(DefaultGrace - 2*time.Second)
+	h.wantNoTransitions()
+	h.advance(time.Second)
+	g := wantTransition(t, h.transitions(), Away, Offline, ReasonDoorClose)
+	if !g.DoorClose() || !g.At.Equal(down.Add(DefaultGrace)) {
+		t.Fatalf("door closed at %v, want %v (%+v)", g.At, down.Add(DefaultGrace), g)
+	}
+}
+
+// A relay reset with a PRESENCE in the gap still doesn't flap: the session
+// coming back cancels the grace.
+func TestRelayResetWithPresenceInGapDoesNotFlap(t *testing.T) {
+	h := newHarness(t, nil)
+	h.online(alice)
+	peer := "peer-" + alice.KeyID()
+	h.must(h.tr.SessionDown(alice, peer))
+	h.advance(30 * time.Second)
+	h.recv(alice, pb.PresenceState_PRESENCE_STATE_ONLINE, 0, 0)
+	h.advance(time.Minute)
+	h.must(h.tr.SessionUp(alice, peer))
+	h.run(4*time.Minute, 10*time.Second)
+	h.wantNoTransitions()
+	if s := h.status(alice); s.InGrace || s.State != Online {
+		t.Fatalf("after the reset: %+v", s)
+	}
+}
+
+// A PRESENCE that is proof of life (M2: a mesh beacon) cancels the grace
+// without a session.
+func TestLivePresenceDuringGraceCancelsIt(t *testing.T) {
 	h := newHarness(t, nil)
 	h.online(alice)
 	h.must(h.tr.SessionDown(alice, "peer-"+alice.KeyID()))
 	h.advance(time.Minute)
-	// A PRESENCE that came another way (it is authenticated) cancels it.
-	h.recv(alice, pb.PresenceState_PRESENCE_STATE_ONLINE, 0, 0)
+	if err := h.tr.ReceivedLive(alice, h.stamp(), &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_ONLINE}); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
 	if h.status(alice).InGrace {
 		t.Fatal("grace still running")
 	}

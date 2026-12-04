@@ -12,10 +12,12 @@ import (
 
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 
+	"github.com/aghman/openaim/internal/body"
 	"github.com/aghman/openaim/internal/daemon/nettest"
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/store"
 	"github.com/aghman/openaim/internal/transport/ip"
+	pb "github.com/aghman/openaim/internal/wirepb"
 )
 
 // testNetwork is short timings for daemons on loopback that may only reach
@@ -353,9 +355,11 @@ func TestNetworkRestart(t *testing.T) {
 //
 // Two things used to let the heartbeat timeout win instead, under load:
 //   - a PRESENCE from b still on its way when b's network went: a applying
-//     it after the session went down cancels the grace (docs/presence.md),
-//     so only the timeout was left. b's heartbeats are now an hour apart,
-//     and b's network goes only once a has applied every PRESENCE b sent.
+//     it after the session went down cancelled the grace, so only the
+//     timeout was left. The tracker no longer lets a PRESENCE cancel the
+//     grace with no session up (openaim-nxb.63,
+//     TestNetworkDoorClosePresenceInFlight); this test still lets every
+//     PRESENCE b sent land first, so it covers the plain crash only.
 //   - the timeout (4s from b's last PRESENCE) is only ~1s behind the grace
 //     (2s from a noticing the session down), so noticing slowly lost the
 //     race. a's timeout is raised well clear of it.
@@ -388,5 +392,66 @@ func TestNetworkDoorClose(t *testing.T) {
 	}
 	if d := time.Since(start); d < a.opts.PresenceGrace {
 		t.Fatalf("offline after %v, before the %v grace", d, a.opts.PresenceGrace)
+	}
+}
+
+// TestNetworkDoorClosePresenceInFlight: a buddy crashes with a PRESENCE on
+// its way to us, which we take only after their session went down. Its
+// state is shown, but it doesn't cancel the door-close grace: the buddy is
+// shown offline when the grace ends, not at the heartbeat timeout
+// (openaim-nxb.63).
+func TestNetworkDoorClosePresenceInFlight(t *testing.T) {
+	r := nettest.StartRelay(t, nil)
+	const buddyTimeout = 30 * time.Second
+	a := newNetDaemon(t, "alice", r, func(o *NetworkOptions) { o.BuddyTimeout = buddyTimeout })
+	b := newNetDaemon(t, "bob", r, func(o *NetworkOptions) { o.HeartbeatInterval, o.BuddyTimeout = time.Hour, 3*time.Hour })
+	befriend(t, a, b)
+	if err := b.net.pres.WaitSent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sent := b.net.pres.Stats().Sent
+	waitUntil(t, "a to take every PRESENCE b sent", func() bool {
+		st := a.net.pres.Stats()
+		return st.Received+st.Stale >= sent
+	})
+
+	// The PRESENCE in flight: AWAY, sealed by b before it crashes, from
+	// b's peer.
+	ct, raw, err := body.Marshal(&pb.Presence{State: pb.PresenceState_PRESENCE_STATE_AWAY})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bKey := b.Identity()
+	frames, err := b.net.seal(a.Identity(), ct, raw, b.net.nextSeq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bPeer := b.net.node.ID()
+
+	ia := a.mark()
+	start := time.Now()
+	b.net.sess.Close() // no OFFLINE presence goes out
+	b.net.node.Close()
+	waitUntil(t, "a to see b's session down", func() bool {
+		st, _ := a.net.pres.Buddy(bKey)
+		return st.InGrace
+	})
+	// As the inbound loop would hand it over, from the session with b.
+	for _, f := range frames {
+		if _, err := a.handleFrame(ctx, "ip", bPeer, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.waitEvent(ia, "bob away", presenceOf(bKey, Away))
+	if st, _ := a.net.pres.Buddy(bKey); !st.InGrace || st.Connected {
+		t.Fatalf("after the in-flight PRESENCE a has %+v", st)
+	}
+	i := a.waitEvent(ia, "bob offline", presenceOf(bKey, Offline))
+	e := a.eventsSince(i - 1)[0]
+	if !e.BuddyPresence.DoorClose() || e.BuddyPresence.Reason != "door-close" {
+		t.Fatalf("bob went offline with %+v", e.BuddyPresence)
+	}
+	if d := time.Since(start); d < a.opts.PresenceGrace || d >= buddyTimeout {
+		t.Fatalf("offline after %v: want the %v grace, before the %v timeout", d, a.opts.PresenceGrace, buddyTimeout)
 	}
 }

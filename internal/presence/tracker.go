@@ -350,7 +350,29 @@ func (t *Tracker) SessionDown(k identity.PublicKey, peer string) error {
 // bodies not newer than the last applied one are ignored (ErrStale), except
 // that once a buddy has been shown OFFLINE for longer than the grace period
 // any body is accepted again, so a buddy whose clock stepped back recovers.
+//
+// A body says what the buddy's state was when they sent it, not that they
+// are still there: one that was in flight when their network vanished
+// arrives after their session went down. So it cancels a running
+// door-close grace only while a session with them is up (SessionUp without
+// a later SessionDown). With none up its state is applied and the grace
+// keeps running: only a session coming back, or ReceivedLive, cancels it.
 func (t *Tracker) Received(k identity.PublicKey, sent Stamp, p *pb.Presence) error {
+	return t.received(k, sent, p, false)
+}
+
+// ReceivedLive is Received for a body that is itself proof that buddy k is
+// reachable now, session or not: it cancels a running door-close grace as a
+// session coming up does. It is meant for M2 mesh beacons, heard over the
+// radio as they are sent, so that a buddy whose IP session went down but
+// who is still on the mesh isn't shown offline. Bodies that arrive over an
+// IP session, or that may have been held on the way (a mailbox), are not
+// proof of life: use Received.
+func (t *Tracker) ReceivedLive(k identity.PublicKey, sent Stamp, p *pb.Presence) error {
+	return t.received(k, sent, p, true)
+}
+
+func (t *Tracker) received(k identity.PublicKey, sent Stamp, p *pb.Presence, live bool) error {
 	if err := body.Validate(p); err != nil {
 		return err
 	}
@@ -370,7 +392,9 @@ func (t *Tracker) Received(k identity.PublicKey, sent Stamp, p *pb.Presence) err
 	}
 	t.stats.Received++
 	b.stamp, b.haveStamp = sent, true
-	b.graceUntil = time.Time{}
+	if live || len(b.peers) > 0 {
+		b.graceUntil = time.Time{}
+	}
 	to := State(p.GetState())
 	if to == Offline {
 		if b.state != Offline {
