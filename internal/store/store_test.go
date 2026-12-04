@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,8 +77,17 @@ func TestMigrationsAndReopen(t *testing.T) {
 }
 
 func TestPathWithSpecialCharacters(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "my ?db#1%.db")
+	// Characters that mean something in a file: URI. "%41" would turn into
+	// "A" if it weren't escaped. Windows file names can't hold ? or #.
+	name := "my db %41 1%.db"
+	if runtime.GOOS != "windows" {
+		name = "my ?db#1 %41%.db"
+	}
+	path := filepath.Join(t.TempDir(), name)
 	open(t, path).SetMeta(ctx, "k", []byte("v"))
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("database not at %q: %v", path, err)
+	}
 	if s := open(t, path); s != nil {
 		if v, err := s.Meta(ctx, "k"); err != nil || string(v) != "v" {
 			t.Fatalf("reopen %q: %v", path, err)
