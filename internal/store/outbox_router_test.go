@@ -52,6 +52,47 @@ func TestRecordSend(t *testing.T) {
 	}
 }
 
+// Migration 0008 lets sent_route say 'mesh' and keeps the routes already
+// recorded. Running it again on a version-7 schema stands in for an
+// upgrade.
+func TestMeshRouteMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s := open(t, path)
+	a := addBuddy(t, s, 1)
+	k := frame.NewConvKey([32]byte{7})
+	relayed, err := s.Enqueue(ctx, a, sealIM(k, "one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordSend(ctx, relayed.ID, testNow, testNow, RouteRelay); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "PRAGMA user_version = 7"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = open(t, path)
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 8 {
+		t.Fatalf("schema version %d, %v", v, err)
+	}
+	if o, err := s.Outgoing(ctx, relayed.ID); err != nil || o.SentRoute != RouteRelay {
+		t.Fatalf("after the migration: %+v, %v", o, err)
+	}
+	meshed, err := s.Enqueue(ctx, a, sealIM(k, "two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordSend(ctx, meshed.ID, testNow, testNow, RouteMesh); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := s.Outgoing(ctx, meshed.ID); err != nil || o.SentRoute != RouteMesh {
+		t.Fatalf("mesh send: %+v, %v", o, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE outbox SET sent_route = 'pigeon' WHERE id = ?", meshed.ID); err == nil {
+		t.Fatal("the CHECK on sent_route is gone")
+	}
+}
+
 func TestRouterQueries(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "db"))
 	a, b, c := addBuddy(t, s, 1), addBuddy(t, s, 2), addBuddy(t, s, 3)

@@ -37,8 +37,8 @@ type Outgoing struct {
 	// FirstSent is when its frames first went out (RecordSend); zero if
 	// never, or if that was before the store recorded it.
 	FirstSent time.Time
-	// SentRoute is the route of its latest send, RouteDirect or
-	// RouteRelay; "" if unknown.
+	// SentRoute is the route of its latest send, RouteDirect, RouteRelay
+	// or RouteMesh; "" if unknown.
 	SentRoute string
 	Frames    [][]byte
 }
@@ -47,6 +47,7 @@ type Outgoing struct {
 const (
 	RouteDirect = "direct"
 	RouteRelay  = "relay"
+	RouteMesh   = "mesh" // a mesh DM or a mesh broadcast
 )
 
 // SealFunc builds and seals a message once it has been given its seq. It
@@ -219,12 +220,13 @@ func (s *Store) RecordAttempt(ctx context.Context, id int64, at time.Time) error
 // RecordSend notes that the message's frames were sent (again): at is the
 // attempt's time (last_attempt, which retries are timed from), sent when
 // the frames went out (kept as FirstSent if it is the first send), and route
-// the route they took (RouteDirect or RouteRelay; "" keeps the one known).
+// the route they took (RouteDirect, RouteRelay or RouteMesh; "" keeps the one
+// known).
 func (s *Store) RecordSend(ctx context.Context, id int64, at, sent time.Time, route string) error {
 	var r any
 	switch route {
 	case "":
-	case RouteDirect, RouteRelay:
+	case RouteDirect, RouteRelay, RouteMesh:
 		r = route
 	default:
 		return fmt.Errorf("store: unknown route %q", route)
