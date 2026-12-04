@@ -114,6 +114,10 @@ type ReachTable struct {
 	mu      sync.Mutex
 	buddies map[int64]*reachEntry
 	learned uint64 // counts accepted Updates and UpdateMeshes
+	// byNode indexes mesh hints by node number, for NodeHeard: the buddies
+	// with a hint naming each node. It may name a buddy whose hint for the
+	// node has expired since; NodeHeard checks.
+	byNode map[uint32]map[int64]struct{}
 }
 
 type reachEntry struct {
@@ -131,7 +135,9 @@ type reachEntry struct {
 }
 
 // NewReachTable returns an empty table.
-func NewReachTable() *ReachTable { return &ReachTable{buddies: map[int64]*reachEntry{}} }
+func NewReachTable() *ReachTable {
+	return &ReachTable{buddies: map[int64]*reachEntry{}, byNode: map[uint32]map[int64]struct{}{}}
+}
 
 var _ Reachability = (*ReachTable)(nil)
 
@@ -239,6 +245,11 @@ func (t *ReachTable) SessionDown(p peer.ID) {
 // Forget drops everything known about a buddy (removed or blocked).
 func (t *ReachTable) Forget(buddyID int64) {
 	t.mu.Lock()
+	if e := t.buddies[buddyID]; e != nil {
+		for _, h := range e.mesh {
+			t.unindexLocked(h.Node, buddyID)
+		}
+	}
 	delete(t.buddies, buddyID)
 	t.mu.Unlock()
 }

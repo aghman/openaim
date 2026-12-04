@@ -150,6 +150,76 @@ func TestReachTableMeshNoNodeDB(t *testing.T) {
 	}
 }
 
+// NodeHeard names the buddies whose mesh hint is a node that just became
+// heard, only on that transition, and follows hints that change, expire or
+// are forgotten.
+func TestReachTableNodeHeard(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	tb := NewReachTable()
+	w := 10 * time.Minute
+	tb.HeardWindow = w
+	hint := func(node uint32, seq uint64, ttl time.Duration) MeshHint {
+		return MeshHint{Node: node, Seq: seq, IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(ttl)}
+	}
+	for _, u := range []struct {
+		id   int64
+		src  Source
+		node uint32
+		ttl  time.Duration
+	}{{1, FromReach, 0xB0, time.Hour}, {2, FromPresence, 0xB0, time.Hour}, {3, FromReach, 0xC0, time.Hour}, {4, FromReach, 0, time.Hour}} {
+		if err := tb.UpdateMesh(u.id, u.src, hint(u.node, 1, u.ttl), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := now.Add(-2 * w)
+	for _, c := range []struct {
+		what       string
+		node       uint32
+		prev, last time.Time
+		want       []int64
+	}{
+		{"never heard, now heard", 0xB0, time.Time{}, now, []int64{1, 2}},
+		{"heard long ago, now heard", 0xB0, long, now.Add(-time.Second), []int64{1, 2}},
+		{"heard recently: no transition", 0xB0, now.Add(-w + time.Second), now, nil},
+		{"still not heard", 0xB0, time.Time{}, long, nil},
+		{"another buddy's node", 0xC0, time.Time{}, now, []int64{3}},
+		{"nobody's node", 0xD0, time.Time{}, now, nil},
+		{"no radio is no node", 0, time.Time{}, now, nil},
+	} {
+		if got := tb.NodeHeard(c.node, c.prev, c.last, now); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.what, got, c.want)
+		}
+	}
+
+	// Buddy 1 moves to another node; buddy 2 is forgotten; buddy 3's hint
+	// expires.
+	if err := tb.UpdateMesh(1, FromReach, hint(0xE0, 2, time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	tb.Forget(2)
+	if got := tb.NodeHeard(0xB0, time.Time{}, now, now); got != nil {
+		t.Errorf("old node: %v", got)
+	}
+	if got := tb.NodeHeard(0xE0, time.Time{}, now, now); !slices.Equal(got, []int64{1}) {
+		t.Errorf("new node: %v", got)
+	}
+	later := now.Add(2 * time.Hour)
+	if got := tb.NodeHeard(0xC0, time.Time{}, later, later); got != nil {
+		t.Errorf("expired hint: %v", got)
+	}
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	if _, ok := tb.byNode[0xB0]; ok {
+		t.Errorf("index keeps the old node: %v", tb.byNode)
+	}
+	if _, ok := tb.byNode[0xC0]; ok {
+		t.Errorf("index keeps the expired hint: %v", tb.byNode)
+	}
+	if _, ok := tb.byNode[0]; ok {
+		t.Errorf("index has node 0: %v", tb.byNode)
+	}
+}
+
 func TestMeshHintConversions(t *testing.T) {
 	r := &pb.Reach{Seq: 9, IssuedAt: 1000, ExpiresAt: 2000, Mesh: &pb.MeshHint{NodeNum: 0xABCD}}
 	h := MeshHintFromReach(r)

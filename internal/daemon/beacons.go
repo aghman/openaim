@@ -23,8 +23,9 @@ import (
 // it to a BeaconSink: on startup (once a sink is attached), on a change to
 // what buddies see (coalesced: at most one per BeaconMinGap, but a change
 // always gets out), every BeaconInterval ± BeaconJitter while we're not
-// signed off, and an OFFLINE one on a clean shutdown. With no sink nothing
-// is sealed.
+// signed off, when IP to a buddy is lost (at most one per BeaconIPLossGap,
+// see ipLost), and an OFFLINE one on a clean shutdown. With no sink
+// nothing is sealed.
 //
 // Receiving: handleBeaconFrame authenticates a BEACON heard on the mesh
 // against every accepted buddy's (presence key, beacon key) pairs, keeps the
@@ -48,6 +49,10 @@ const (
 	// of our state: a burst of changes costs one beacon, sent BeaconMinGap
 	// after the previous one, with the state as it is then.
 	BeaconMinGap = time.Minute
+	// BeaconIPLossGap is the least time between two beacons sent because
+	// IP to a buddy was lost (ipLost): a link that flaps costs one beacon
+	// per gap, however often it goes down.
+	BeaconIPLossGap = 10 * time.Minute
 	// BeaconLiveSkew: a beacon whose timestamp is within this of our clock
 	// was just sent, so hearing it proves the buddy is there now
 	// (presence.Tracker.ReceivedLive). An older one, which the window still
@@ -110,6 +115,7 @@ type beacons struct {
 	periodic time.Time // the next periodic beacon; zero: none
 	changed  bool      // a change of our state waits to go out
 	force    bool      // send the next one even if nothing changed
+	ipLostAt time.Time // when ipLost last asked for a beacon
 
 	// sendMu serializes sealing, so timestamps strictly increase.
 	sendMu    sync.Mutex
@@ -203,6 +209,34 @@ func (b *beacons) ownChanged() {
 	}
 	b.changed = true
 	b.rescheduleLocked(b.clock.Now())
+}
+
+// ipLost notes that IP to a buddy shown present was lost: their last
+// session with us went down, because they or we dropped off IP. Their
+// daemon starts the door-close grace for us unless it heard us live on the
+// mesh within its MeshTimeout, which it hasn't if it came online since our
+// last beacon, or missed it. So a beacon goes out as soon as BeaconMinGap
+// allows, saying the same as the last one if nothing changed, well within
+// the grace (presence.DefaultGrace). It is broadcast, so one serves every
+// buddy who lost us at about the same time, and one per BeaconIPLossGap
+// serves a link that flaps. Without a sink (no radio) nothing happens, and
+// the gap isn't taken.
+func (b *beacons) ipLost() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sink == nil || b.closed {
+		return
+	}
+	now := b.clock.Now()
+	if !b.ipLostAt.IsZero() && now.Before(b.ipLostAt.Add(BeaconIPLossGap)) {
+		return
+	}
+	b.ipLostAt = now
+	b.changed, b.force = true, true
+	b.rescheduleLocked(now)
 }
 
 func (b *beacons) stopTimerLocked() {

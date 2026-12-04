@@ -578,9 +578,11 @@ func (r *Router) RadioChanged(ctx context.Context) error {
 }
 
 // MeshRouteChanged reports an authenticated mesh reachability update for
-// the buddy (an accepted mesh hint: ReachTable.OnMeshChange). Mesh rounds
-// of its queued messages start over now, including ones that spent their
-// attempts; IP backoff is left alone. It doesn't block.
+// the buddy (an accepted mesh hint: ReachTable.OnMeshChange), or that the
+// node their hint names was just heard after a quiet spell
+// (ReachTable.NodeHeard). Mesh rounds of its queued messages start over
+// now, including ones that spent their attempts; IP backoff is left alone.
+// It doesn't block.
 func (r *Router) MeshRouteChanged(buddyID int64) { r.schedule(buddyID, forceMesh) }
 
 // meshAckable reports whether a message of type ct may be acked on the

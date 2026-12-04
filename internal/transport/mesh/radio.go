@@ -103,6 +103,14 @@ type RadioConfig struct {
 	// events that don't fit are dropped (Telemetry() has the latest).
 	InboundBuffer int
 	HealthBuffer  int
+	// OnNodeHeard, if set, is called when the NodeDB's LastHeard for a
+	// node other than ours moves forward (a packet from it, or a NodeInfo
+	// with a newer last_heard), with the value before (zero: never heard)
+	// and after. Not for the NodeDB the radio starts with. It runs on the
+	// Radio's event loop, for every such packet: it must be quick, and
+	// must not wait on the Radio (a DM's answer comes through that loop).
+	// Like the NodeDB, it is unauthenticated.
+	OnNodeHeard func(node uint32, prev, last time.Time)
 }
 
 func (c *RadioConfig) defaults() error {
@@ -701,8 +709,11 @@ func (r *Radio) loop() {
 			}
 		case NodeEvent:
 			r.mu.Lock()
-			r.updateNode(e.Node)
+			prev, last := r.updateNode(e.Node)
 			r.mu.Unlock()
+			if e.Node.GetNum() != r.myNode {
+				r.heard(e.Node.GetNum(), prev, last)
+			}
 			if e.Node.GetNum() == r.myNode && e.Node.GetDeviceMetrics() != nil {
 				r.setDeviceMetrics(e.Node.GetDeviceMetrics(), e.At)
 				r.emitHealth(HealthEvent{Kind: HealthTelemetry, At: e.At, Telemetry: r.Telemetry()})
@@ -768,13 +779,16 @@ func (r *Radio) onPacket(at time.Time, pkt *pb.MeshPacket) {
 		}
 		r.mu.Lock()
 		n := r.node(from)
+		prev := n.LastHeard
 		if rx.After(n.LastHeard) {
 			n.LastHeard = rx
 		}
+		last := n.LastHeard
 		if hs := pkt.GetHopStart(); hs != 0 && hs >= pkt.GetHopLimit() {
 			n.HopsAway = int(hs - pkt.GetHopLimit())
 		}
 		r.mu.Unlock()
+		r.heard(from, prev, last)
 	}
 	if d == nil {
 		return // encrypted with a key the radio doesn't have
@@ -865,9 +879,11 @@ func (r *Radio) node(num uint32) *NodeStatus {
 	return n
 }
 
-// updateNode merges a NodeInfo. r.mu must be held (or r not yet shared).
-func (r *Radio) updateNode(ni *pb.NodeInfo) {
+// updateNode merges a NodeInfo, and returns the node's LastHeard before
+// and after. r.mu must be held (or r not yet shared).
+func (r *Radio) updateNode(ni *pb.NodeInfo) (prev, last time.Time) {
 	n := r.node(ni.GetNum())
+	prev = n.LastHeard
 	if u := ni.GetUser(); u != nil {
 		n.LongName, n.ShortName = u.GetLongName(), u.GetShortName()
 		n.HasPublicKey = len(u.GetPublicKey()) == 32
@@ -879,6 +895,15 @@ func (r *Radio) updateNode(ni *pb.NodeInfo) {
 	}
 	if ni.HopsAway != nil {
 		n.HopsAway = int(ni.GetHopsAway())
+	}
+	return prev, n.LastHeard
+}
+
+// heard calls OnNodeHeard if node's LastHeard moved forward. r.mu must not
+// be held.
+func (r *Radio) heard(node uint32, prev, last time.Time) {
+	if f := r.cfg.OnNodeHeard; f != nil && last.After(prev) {
+		f(node, prev, last)
 	}
 }
 

@@ -180,14 +180,16 @@ func TestNetworkMeshFailover(t *testing.T) {
 	ia := a.mark()
 
 	// 2. Bob drops off IP. Alice sees his session go, and the door-close
-	// grace starts.
+	// grace starts, unless the beacon Bob sends on losing IP got to her
+	// first (it waits until BeaconMinGap after his radio came up, so it
+	// hardly ever does here; TestNetworkIPLossBeacon has it).
 	bPeer := b.net.node.ID()
 	cut := time.Now()
 	cutIP(t, b, sw)
 	waitUntil(t, "alice's session with bob down", func() bool {
 		ps, ok := a.net.sess.Peer(bPeer)
 		st, _ := a.net.pres.Buddy(b.Identity())
-		return (!ok || !ps.Up) && !a.net.liveRoute(bid) && st.InGrace
+		return (!ok || !ps.Up) && !a.net.liveRoute(bid) && !st.Connected && (st.InGrace || !st.LiveHeard.IsZero())
 	})
 	st, _ := a.net.pres.Buddy(b.Identity())
 	lastIP := st.LastHeard // Bob's last PRESENCE, over IP
@@ -325,4 +327,122 @@ func TestNetworkMeshFailover(t *testing.T) {
 		t.Fatalf("bob has it %d times", n)
 	}
 	t.Logf("from the cut to the end: %v", time.Since(cut))
+}
+
+// beaconsOnClock moves d's beacon scheduler onto clk, dropping the change
+// beacon pending, if any (the one for its radio's node, say), so that the
+// next beacon is the periodic one, BeaconInterval ± BeaconJitter from
+// now, unless something asks for one.
+func beaconsOnClock(d *netDaemon, clk *fakeBeaconClock, r *float64) {
+	useFakeBeaconClock(d.Node, clk, r)
+	b := d.bcn
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.changed, b.force = false, false
+	b.periodic = clk.Now().Add(b.jitteredLocked())
+	b.stopTimerLocked()
+	b.rescheduleLocked(clk.Now())
+}
+
+// ipLostAt is when d's beacons were last asked for by a loss of IP.
+func ipLostAt(d *netDaemon) time.Time {
+	d.bcn.mu.Lock()
+	defer d.bcn.mu.Unlock()
+	return d.bcn.ipLostAt
+}
+
+// lostIP waits until d's presence has buddy k's last session down, and d
+// is done telling presence about it (sessionDownLocked returned).
+func lostIP(t *testing.T, d, k *netDaemon) {
+	t.Helper()
+	waitUntil(t, d.name+" lost "+k.name+" on IP", func() bool {
+		st, _ := d.net.pres.Buddy(k.Identity())
+		return !st.Connected
+	})
+	d.net.sessPresMu.Lock() // the holder is done
+	d.net.sessPresMu.Unlock()
+}
+
+// TestNetworkIPLossBeacon: when IP between two buddies with radios is
+// lost, each sends a beacon, as soon as BeaconMinGap allows, so the other
+// keeps them present by mesh: Alice, whose door-close grace for Bob had
+// started, ends it on hearing his. IP coming back and going again within
+// BeaconIPLossGap sends no more.
+func TestNetworkIPLossBeacon(t *testing.T) {
+	m := meshtest.NewMesh(meshtest.MeshOptions{Seed: 11})
+	t.Cleanup(m.Close)
+	fa, fb := m.NewRadio(nodeA), m.NewRadio(nodeB)
+	r := nettest.StartRelay(t, nil)
+	sw := &ipSwitch{RelayOnly: nettest.RelayOnly{Allow: r.ID()}}
+	quick := func(o *NetworkOptions) { o.Sessions.SendTimeout, o.Sessions.OpenTimeout = time.Second, time.Second }
+	// A grace that doesn't end before the beacon is heard.
+	long := func(o *NetworkOptions) { o.PresenceGrace = time.Minute }
+	a := newNetDaemon(t, "alice", r, withRadio(fa), quick, long)
+	waitRadio(t, a, 1)
+	b := newNetDaemon(t, "bob", r, withRadio(fb), quick, long, func(o *NetworkOptions) { o.Gater = sw })
+	waitRadio(t, b, 1)
+	befriend(t, a, b)
+	aid, bid := buddyID(t, b, a), buddyID(t, a, b)
+
+	// Beacons run on clocks the test moves from here on, with none
+	// pending, so neither has heard the other live on the mesh.
+	ca, cb := newFakeBeaconClock(), newFakeBeaconClock()
+	half := 0.5
+	beaconsOnClock(a, ca, &half)
+	beaconsOnClock(b, cb, &half)
+	ca.Advance(BeaconMinGap)
+	cb.Advance(BeaconMinGap)
+	for _, x := range [][2]*netDaemon{{a, b}, {b, a}} {
+		if st, _ := x[0].net.pres.Buddy(x[1].Identity()); !st.LiveHeard.IsZero() {
+			t.Fatalf("%s heard %s live on the mesh before the cut: %+v", x[0].name, x[1].name, st)
+		}
+	}
+	sent := func(d *netDaemon) float64 { return d.Metrics().Value("openaim_beacons_sent_total", "result", "ok") }
+	heard := func(d *netDaemon) float64 {
+		return d.Metrics().Value("openaim_beacons_received_total", "result", "accepted")
+	}
+	a0, b0, heardA := sent(a), sent(b), heard(a)
+	if !ipLostAt(a).IsZero() || !ipLostAt(b).IsZero() {
+		t.Fatal("IP lost before the cut")
+	}
+
+	// Bob drops off IP: each loses the other, and sends one beacon.
+	cutIP(t, b, sw)
+	lostIP(t, a, b)
+	lostIP(t, b, a)
+	if ipLostAt(a).IsZero() || ipLostAt(b).IsZero() {
+		t.Fatal("losing IP asked for no beacon")
+	}
+	if st, _ := a.net.pres.Buddy(b.Identity()); !st.InGrace {
+		t.Fatalf("bob at alice before his beacon: %+v", st)
+	}
+	ca.Advance(BeaconMinGap)
+	cb.Advance(BeaconMinGap)
+	if sent(a) != a0+1 || sent(b) != b0+1 {
+		t.Fatalf("beacons sent: alice %v, bob %v", sent(a)-a0, sent(b)-b0)
+	}
+	waitUntil(t, "alice heard bob's beacon", func() bool { return heard(a) > heardA })
+	if st, _ := a.net.pres.Buddy(b.Identity()); st.InGrace || st.LiveHeard.IsZero() || st.State != presence.Online {
+		t.Fatalf("bob at alice after his beacon: %+v", st)
+	}
+
+	// IP comes back, and goes again: no more beacons within the gap.
+	lostA, lostB := ipLostAt(a), ipLostAt(b)
+	sw.cut.Store(false)
+	waitUntil(t, "IP back both ways", func() bool {
+		sa, _ := a.net.pres.Buddy(b.Identity())
+		sb, _ := b.net.pres.Buddy(a.Identity())
+		return a.net.liveRoute(bid) && b.net.liveRoute(aid) && sa.Connected && sb.Connected
+	})
+	cutIP(t, b, sw)
+	lostIP(t, a, b)
+	lostIP(t, b, a)
+	ca.Advance(BeaconMinGap)
+	cb.Advance(BeaconMinGap)
+	if sent(a) != a0+1 || sent(b) != b0+1 || !ipLostAt(a).Equal(lostA) || !ipLostAt(b).Equal(lostB) {
+		t.Fatalf("after a flap: alice sent %v, bob %v", sent(a)-a0, sent(b)-b0)
+	}
+	if p := a.BuddyPresence(b.Identity()); p.State != Online {
+		t.Fatalf("bob at alice after the flap: %+v", p)
+	}
 }

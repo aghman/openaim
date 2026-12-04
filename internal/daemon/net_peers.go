@@ -398,7 +398,9 @@ func (s *netState) resyncPresence() {
 	have := s.pres.SessionPeers()
 	for k, ps := range have {
 		for _, p := range ps {
-			if id := lpeer.ID(p); !up[id] || owner[id] != k {
+			if id := lpeer.ID(p); !up[id] {
+				s.sessionDownLocked(k, p)
+			} else if owner[id] != k {
 				s.pres.SessionDown(k, p)
 			}
 		}
@@ -455,7 +457,25 @@ func (s *netState) tellPresence(e ip.SessionEvent) {
 	case e.Up:
 		s.pres.SessionUp(k, string(e.Peer))
 	default:
-		s.pres.SessionDown(k, string(e.Peer))
+		s.sessionDownLocked(k, string(e.Peer))
+	}
+}
+
+// sessionDownLocked tells presence that the session with peer p, which it
+// may have as up for buddy k, went down. If that was k's last session and
+// k is shown present, IP to them is lost, so a beacon tells them by radio
+// that we're still here (beacons.ipLost: rate-limited, and nothing without
+// a radio). Whichever side dropped off IP, k lost us too and starts the
+// door-close grace for us; our beacon, heard on their radio, ends it.
+// s.sessPresMu must be held.
+func (s *netState) sessionDownLocked(k identity.PublicKey, p string) {
+	before, _ := s.pres.Buddy(k)
+	s.pres.SessionDown(k, p)
+	if !before.Connected || before.State == presence.Offline || s.ctx.Err() != nil {
+		return
+	}
+	if st, ok := s.pres.Buddy(k); ok && !st.Connected {
+		s.n.bcn.ipLost()
 	}
 }
 

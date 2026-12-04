@@ -139,8 +139,15 @@ airtime governor behind it are attached by the mesh transport.
   after a few minutes). When: as soon as a sink is attached (startup); on a change of what buddies see (state,
   idleness, away rev, mesh node), at most one per `BeaconMinGap` (1 min), carrying the state at send time, and none
   if it ends up as the last beacon said; every `BeaconInterval` ± `BeaconJitter` (30 ± 5 min) while not signed off;
-  one OFFLINE beacon on signing off or a clean shutdown. Nothing is sent with no sink, no presence key, or no
-  accepted buddy.
+  when IP to a buddy is lost (below); one OFFLINE beacon on signing off or a clean shutdown. Nothing is sent with no
+  sink, no presence key, or no accepted buddy.
+- **On losing IP:** when the last session with a buddy shown present goes down (they dropped off IP, or we did and
+  lost them all), the daemon asks for a beacon (`beacons.ipLost`), sent as soon as `BeaconMinGap` allows and even if
+  it says what the last one said. Their tracker starts the door-close grace for us unless it heard us live within
+  `MeshTimeout`, which it hasn't if they came online after our last beacon, or missed it; this beacon, heard within
+  the grace (3 min), cancels it. It is broadcast, so one beacon serves every buddy lost at about the same time, and
+  at most one is sent per `BeaconIPLossGap` (10 min), however often IP flaps. A buddy shown offline (signed off,
+  say) losing their session asks for none, and without a radio nothing happens.
 - **Receiving:** a tag table of every accepted buddy's (presence key, beacon key) pairs, the previous pair included
   during its overlap, rebuilt when our day changes, an overlap ends, or a buddy's keys or state change. Blocked and
   pending buddies have no entries, and delivery re-checks that the buddy is still accepted. The newest timestamp

@@ -614,3 +614,83 @@ func TestBeaconSchedule(t *testing.T) {
 		t.Fatalf("sent metric %v", alice.Metrics().Value("openaim_beacons_sent_total", "result", "ok"))
 	}
 }
+
+// TestBeaconIPLost: losing IP to a buddy sends one beacon, as soon as
+// BeaconMinGap allows, saying the same as the last one; losses within
+// BeaconIPLossGap of it send nothing more, however often IP flaps; one
+// after the gap sends another. Without a sink nothing is sent, and the gap
+// isn't taken.
+func TestBeaconIPLost(t *testing.T) {
+	w := newWire(t)
+	alice := w.add(nodeOpts{name: "Alice"})
+	bob := w.add(nodeOpts{name: "Bob"})
+	befriendWire(t, alice, bob)
+	aliceKey := ownPresenceKey(t, alice)
+	clk := newFakeBeaconClock()
+	r := 0.5
+	useFakeBeaconClock(alice, clk, &r)
+	rec := &beaconRecorder{clk: clk}
+	expect := func(what string, want int) []sentBeacon {
+		t.Helper()
+		got := rec.take()
+		if len(got) != want {
+			t.Fatalf("%s: %d beacons, want %d", what, len(got), want)
+		}
+		return got
+	}
+
+	// No radio: nothing, now or once one is attached.
+	alice.bcn.ipLost()
+	clk.Advance(time.Minute)
+	alice.setBeaconSink(rec)
+	clk.Advance(0)
+	expect("startup", 1)
+
+	// Lost within the minimum gap of the startup beacon: one beacon, at
+	// the end of the gap, though nothing changed.
+	t0 := clk.Now()
+	clk.Advance(10 * time.Second)
+	alice.bcn.ipLost()
+	clk.Advance(49 * time.Second)
+	expect("within the minimum gap", 0)
+	clk.Advance(time.Second)
+	s := expect("IP lost", 1)
+	if !s[0].at.Equal(t0.Add(BeaconMinGap)) {
+		t.Fatalf("sent %v after the startup beacon", s[0].at.Sub(t0))
+	}
+	if _, p := openOwnBeacon(t, alice, aliceKey, s[0].frame, s[0].at); p.GetState() != pb.PresenceState_PRESENCE_STATE_ONLINE {
+		t.Fatalf("IP-lost beacon %v", p)
+	}
+	t1 := t0.Add(10 * time.Second) // when IP was lost
+
+	// IP flaps: nothing more within the gap.
+	for range 5 {
+		clk.Advance(time.Minute)
+		alice.bcn.ipLost()
+	}
+	clk.Advance(t1.Add(BeaconIPLossGap).Sub(clk.Now()) - time.Second)
+	alice.bcn.ipLost()
+	clk.Advance(time.Second)
+	expect("flapping within the gap", 0)
+
+	// After the gap: one more, at once (the last beacon was long ago).
+	alice.bcn.ipLost()
+	clk.Advance(0)
+	expect("after the gap", 1)
+	alice.bcn.ipLost()
+	clk.Advance(BeaconMinGap)
+	expect("again within the gap", 0)
+
+	// The radio goes: losses send nothing, and take no gap.
+	clk.Advance(BeaconIPLossGap)
+	alice.setBeaconSink(nil)
+	alice.bcn.ipLost()
+	clk.Advance(BeaconMinGap)
+	alice.setBeaconSink(rec)
+	clk.Advance(0)
+	expect("the radio back", 1)
+	clk.Advance(BeaconMinGap)
+	alice.bcn.ipLost()
+	clk.Advance(0)
+	expect("lost with the radio back", 1)
+}

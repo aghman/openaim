@@ -79,7 +79,8 @@ there now: presence gets it as `HeardLive`, as it gets beacons as `ReceivedLive`
   `BUDDY_ACCEPT`) as `FromReach`, PRESENCE bodies and beacons as `FromPresence` (`ReachTable.UpdateMesh`). An
   accepted hint calls `Router.MeshRouteChanged`.
 - **Heard recently.** `ReachTable.NodeDB` reads the radio's NodeDB: the DM path is used only for a node heard
-  within `HeardWindow` (default 2 h). It says nothing about who a node belongs to.
+  within `HeardWindow` (default 2 h). It says nothing about who a node belongs to. A buddy's node heard again after
+  a quiet spell wakes the router ([Hearing a buddy's node](#hearing-a-buddys-node)).
 
 ## Message layouts
 
@@ -111,12 +112,28 @@ with IP through a loopback relay and radios on one `FakeMesh`, and cuts one side
   again; from then IMs prefer IP.
 - With the buddy's node unknown, an IM goes by mesh broadcast and is delivered by their broadcast ACK.
 
+## Losing IP
+
+When a buddy shown present loses their last session with us, whichever side dropped off IP, the daemon sends a
+beacon (`beacons.ipLost`, docs/presence.md): their daemon starts the door-close grace (3 min) for us unless it
+heard us live on the mesh within `MeshTimeout`, which it hasn't if it came online since our last beacon, or missed
+it. The beacon goes as soon as `BeaconMinGap` (1 min) after the last one allows, well within the grace. It is
+broadcast, so one serves every buddy who lost us at about the same time, whether one buddy's session went or all of
+ours did; and one per `BeaconIPLossGap` (10 min) serves a link that flaps. Without a radio nothing is sent.
+`TestNetworkIPLossBeacon` covers it.
+
+## Hearing a buddy's node
+
+A message for a buddy whose node is known but not heard within `HeardWindow` waits (docs/routing.md). The radio
+reports every node whose NodeDB last-heard time moves forward (`mesh.RadioConfig.OnNodeHeard`: a packet from it, a
+NodeInfo); `ReachTable.NodeHeard` returns at once unless that takes the node from not heard to heard, and then
+names the buddies whose current mesh hint is that node (an index of hints by node), and the daemon calls
+`Router.MeshRouteChanged` for each, so what waited goes by DM at once instead of at the next reachability update or
+IP retry. Spoofing a buddy's node number on the air can wake their queue at most once per quiet spell of
+`HeardWindow`, and frames still go only to the node from their authenticated hint. When the radio connects,
+`RadioChanged` flushes everyone with the NodeDB it starts with. `TestRadioHeardNodeWakesRouter` covers it.
+
 ## Not yet
 
-- A buddy who drops off IP with no beacon of theirs heard in the last `MeshTimeout` (a new buddy, say) and says
-  nothing over the mesh before the door-close grace ends is shown offline until their next beacon (up to ~35
-  minutes), though IMs still go both ways by radio. Sending a beacon when our IP sessions all go down would close it.
-- The router isn't woken when the radio first hears a buddy's known node (a NodeInfo, say): a message held for a
-  node not heard recently waits for the next reachability update or IP retry.
 - A config-file setting for the radio.
 - Mesh without the IP network: the radio needs `NetworkOptions` (the router and presence tracker live there).

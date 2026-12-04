@@ -23,7 +23,8 @@ take:
 3. **Gateway** and 4. **mailbox** are M3. The extension point is marked in `Router.flush`: they go after the mesh,
    for messages neither IP nor the mesh took.
 5. **Queued.** The buddy is flushed again on `RouteChanged` (any authenticated IP update), `MeshRouteChanged` (any
-   accepted mesh hint: `ReachTable.OnMeshChange`) and `RadioChanged` (the radio came or went).
+   accepted mesh hint: `ReachTable.OnMeshChange`; and the buddy's node becoming heard: `ReachTable.NodeHeard`, see
+   docs/mesh.md) and `RadioChanged` (the radio came or went).
 
 **IP-layout messages never go on the mesh** (design §8.3). When such a message has no IP route but the buddy has a
 mesh route, the router emits one event with `Waiting: WaitIPOnly` (state unchanged). The daemon passes it on as a
@@ -113,7 +114,9 @@ airtime governor (design §6.2) belongs.
 3. **Rounds and rule 5.** After a DM round (send and one retry) or a broadcast round (3 sends), the message waits
    for an authenticated reachability update. Every accepted mesh hint counts as one, even with the same node
    number: a fresh beacon is evidence the buddy is back on the air. So does `RouteChanged`, and so does the radio
-   coming up.
+   coming up. So does the buddy's node being heard after a quiet spell of `HeardWindow` (`ReachTable.NodeHeard`):
+   not authenticated, but it only starts a new round toward the node their authenticated hint names, at most once
+   per quiet spell.
 4. **A DM that fails outright** (`SendDM` returns an error and no acks) counts against the round, so a broken radio
    isn't hammered. It is recorded as an attempt only if the firmware got a frame through.
 5. **Early selective repeat.** A broadcast's missing fragments are re-sent as soon as an ACK changes its bitmap,

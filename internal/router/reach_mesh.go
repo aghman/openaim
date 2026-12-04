@@ -1,6 +1,7 @@
 package router
 
 import (
+	"slices"
 	"time"
 
 	"github.com/aghman/openaim/internal/frame"
@@ -87,7 +88,19 @@ func (t *ReachTable) UpdateMesh(buddyID int64, src Source, h MeshHint, now time.
 		return ErrStaleHint
 	}
 	e.meshMaxSeq[src] = h.Seq
+	old, had := e.mesh[src]
 	e.mesh[src] = h
+	if had && old.Node != h.Node && !e.namesNode(old.Node) {
+		t.unindexLocked(old.Node, buddyID)
+	}
+	if h.Node != 0 {
+		ids := t.byNode[h.Node]
+		if ids == nil {
+			ids = map[int64]struct{}{}
+			t.byNode[h.Node] = ids
+		}
+		ids[buddyID] = struct{}{}
+	}
 	t.learned++
 	e.meshLearned[src] = t.learned
 	t.mu.Unlock()
@@ -119,17 +132,79 @@ func (t *ReachTable) MeshRoute(buddyID int64, now time.Time) MeshDest {
 		return d
 	}
 	last, hops, ok := t.NodeDB(h.Node)
-	w := t.HeardWindow
-	if w <= 0 {
-		w = DefaultHeardWindow
-	}
-	if ok && !last.IsZero() && now.Sub(last) <= w {
+	if ok && t.heard(last, now) {
 		d.State = MeshHeard
 		if hops >= 0 {
 			d.Hops = hops
 		}
 	}
 	return d
+}
+
+// heard reports whether a node last heard at last counts as heard at now:
+// within HeardWindow.
+func (t *ReachTable) heard(last, now time.Time) bool {
+	w := t.HeardWindow
+	if w <= 0 {
+		w = DefaultHeardWindow
+	}
+	return !last.IsZero() && now.Sub(last) <= w
+}
+
+// NodeHeard reports that our radio's NodeDB moved node's last-heard time
+// from prev (zero: never heard) to last. If that makes the node heard at
+// now (within HeardWindow) when it wasn't before, it returns the buddies
+// whose current mesh hint names the node: their mesh route went from
+// MeshNotHeard to MeshHeard, so the mesh sends that waited for it can go
+// (call Router.MeshRouteChanged for each). Otherwise, as for nearly every
+// packet the radio hears, it returns nil without taking the table's lock.
+//
+// The NodeDB is unauthenticated: a radio claiming a buddy's node number
+// can wake that buddy's queue at most once per quiet spell of HeardWindow,
+// and the frames still go only to the node from the authenticated hint.
+func (t *ReachTable) NodeHeard(node uint32, prev, last, now time.Time) []int64 {
+	if node == 0 || node == nodeBroadcast || t.heard(prev, now) || !t.heard(last, now) {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ids []int64
+	for id := range t.byNode[node] {
+		e := t.buddies[id]
+		if e == nil {
+			t.unindexLocked(node, id)
+			continue
+		}
+		if h, ok := e.meshHint(now); ok && h.Node == node {
+			ids = append(ids, id)
+		} else if !e.namesNode(node) { // its hints for the node expired, or changed
+			t.unindexLocked(node, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// namesNode reports whether one of the mesh hints e holds names node (an
+// older one still unexpired may become current when the newer expires).
+func (e *reachEntry) namesNode(node uint32) bool {
+	for _, h := range e.mesh {
+		if h.Node == node {
+			return true
+		}
+	}
+	return false
+}
+
+// unindexLocked drops buddyID from byNode's entry for node. t.mu must be
+// held.
+func (t *ReachTable) unindexLocked(node uint32, buddyID int64) {
+	if ids := t.byNode[node]; ids != nil {
+		delete(ids, buddyID)
+		if len(ids) == 0 {
+			delete(t.byNode, node)
+		}
+	}
 }
 
 func (e *reachEntry) meshHint(now time.Time) (MeshHint, bool) {

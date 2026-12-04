@@ -55,13 +55,16 @@ func radioNetwork(fr *meshtest.FakeRadio) *NetworkOptions {
 }
 
 // newRadioDaemon starts a daemon with radio fr (none if nil) on wire w.
-func newRadioDaemon(t *testing.T, w *wire, name string, fr *meshtest.FakeRadio) *netDaemon {
+func newRadioDaemon(t *testing.T, w *wire, name string, fr *meshtest.FakeRadio, tweak ...func(*NetworkOptions)) *netDaemon {
 	t.Helper()
 	dir := tempDir(t)
 	if _, err := Init(ctx, initCfg(dir)); err != nil {
 		t.Fatal(err)
 	}
 	d := &netDaemon{t: t, name: name, dir: dir, opts: radioNetwork(fr)}
+	for _, f := range tweak {
+		f(d.opts)
+	}
 	d.start()
 	t.Cleanup(d.stop)
 	d.SetFrameSink(wireSink{w: w, from: d.Identity()})
@@ -311,6 +314,59 @@ func TestRadioBeacon(t *testing.T) {
 	}
 	if a.Metrics().Value("openaim_beacons_sent_total", "result", "ok") == 0 {
 		t.Fatal("no beacon counted as sent")
+	}
+}
+
+// A message held because the buddy's node, known from their authenticated
+// REACH, hasn't been heard goes by mesh DM as soon as the radio hears the
+// node (radioState.nodeHeard), not at the router's next IP retry.
+func TestRadioHeardNodeWakesRouter(t *testing.T) {
+	m := meshtest.NewMesh(meshtest.MeshOptions{Seed: 3})
+	t.Cleanup(m.Close)
+	fa, fb := m.NewRadio(nodeA), m.NewRadio(nodeB)
+	w := newWire(t)
+	// Alice's router tries IP again only a minute after it failed, and bob
+	// doesn't resend his request (alice would answer it with her accept
+	// again, which flushes her router): before then, only the radio
+	// hearing bob's node can get her accept out.
+	a := newRadioDaemon(t, w, "alice", fa, func(o *NetworkOptions) { o.AckTimeout, o.MaxRetryDelay = time.Minute, time.Minute })
+	b := newRadioDaemon(t, w, "bob", fb, func(o *NetworkOptions) { o.RedeliverInterval = time.Hour })
+	waitRadio(t, a, 1)
+	waitRadio(t, b, 1)
+	hear(t, a, b, nodeA) // bob's radio has heard alice's; not the other way
+
+	// Bob asks (on the wire); alice accepts. Her accept goes through her
+	// router: IP fails, and bob's node, from his request's REACH, hasn't
+	// been heard, so it waits.
+	if _, err := b.AddBuddy(ctx, a.Identity().String(), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AcceptBuddy(ctx, b.Identity().String()); err != nil {
+		t.Fatal(err)
+	}
+	bid := buddyID(t, a, b)
+	if d := a.net.rch.MeshRoute(bid, time.Now()); d.State != router.MeshNotHeard || d.Node != nodeB {
+		t.Fatalf("bob's node at alice: %+v", d)
+	}
+	time.Sleep(time.Second) // the router at work, if it would send
+	if n := dataPackets(fa, nodeB); n != 0 {
+		t.Fatalf("%d DMs to a node not heard", n)
+	}
+	if ba, err := b.store.BuddyByKey(ctx, a.Identity()); err != nil || ba.State == store.Accepted {
+		t.Fatalf("bob has alice as %+v (%v) before her accept could go", ba, err)
+	}
+
+	// Alice's radio hears bob's: the accept goes by DM at once (waitUntil
+	// gives up long before her router would try again).
+	hear(t, b, a, nodeB)
+	waitUntil(t, "bob has alice's accept", func() bool {
+		ba, err := b.store.BuddyByKey(ctx, a.Identity())
+		return err == nil && ba.State == store.Accepted
+	})
+	// The DM's firmware ack may reach alice's router after bob has it.
+	waitUntil(t, "alice's DM done", func() bool { return a.net.rt.Stats().MeshDMSends > 0 })
+	if dataPackets(fa, nodeB) == 0 || a.net.rt.Stats().MeshBroadcasts != 0 {
+		t.Fatal("the accept went, but not by mesh DM")
 	}
 }
 

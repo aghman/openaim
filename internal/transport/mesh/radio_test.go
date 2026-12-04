@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -573,6 +574,69 @@ func TestRadioNodeDB(t *testing.T) {
 	}
 	if len(a.Nodes()) != 4 {
 		t.Errorf("Nodes() = %v", a.Nodes())
+	}
+}
+
+// OnNodeHeard sees each node's LastHeard move forward: a packet from a node
+// never heard, a NodeInfo with a newer last_heard; not a NodeInfo that
+// changes nothing, nor one for our own node.
+func TestRadioOnNodeHeard(t *testing.T) {
+	_, frs := newMeshRadios(t, meshtest.MeshOptions{Seed: 1}, 1, 2)
+	type call struct {
+		node       uint32
+		prev, last time.Time
+	}
+	var mu sync.Mutex
+	var calls []call
+	take := func() []call {
+		mu.Lock()
+		defer mu.Unlock()
+		c := calls
+		calls = nil
+		return c
+	}
+	a := startRadio(t, frs[0], mesh.RadioConfig{OnNodeHeard: func(node uint32, prev, last time.Time) {
+		mu.Lock()
+		calls = append(calls, call{node, prev, last})
+		mu.Unlock()
+	}})
+	b := startRadio(t, frs[1], mesh.RadioConfig{})
+
+	before := time.Now().Add(-time.Second)
+	if err := b.Broadcast(ctxT(t), []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	expectNext(t, a, "hello")
+	if c := take(); len(c) != 1 || c[0].node != 2 || !c[0].prev.IsZero() || c[0].last.Before(before) {
+		t.Fatalf("first packet: %+v", c)
+	}
+
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	newer := old.Add(30 * time.Minute)
+	frs[0].UpdateNode(&pb.NodeInfo{Num: 0x55, LastHeard: uint32(old.Unix())})
+	frs[0].UpdateNode(&pb.NodeInfo{Num: 0x55, LastHeard: uint32(newer.Unix())})
+	frs[0].UpdateNode(&pb.NodeInfo{Num: 0x55, LastHeard: uint32(old.Unix())})     // older: nothing
+	frs[0].UpdateNode(&pb.NodeInfo{Num: 0x55, User: &pb.User{ShortName: "55"}})   // no last_heard: nothing
+	frs[0].UpdateNode(&pb.NodeInfo{Num: 1, LastHeard: uint32(time.Now().Unix())}) // ours: nothing
+	if err := b.Broadcast(ctxT(t), []byte("marker")); err != nil {
+		t.Fatal(err)
+	}
+	expectNext(t, a, "marker")
+	var got []call
+	for _, c := range take() {
+		if c.node == 2 && c.last.After(c.prev) {
+			continue // the marker, if it came in a later second
+		}
+		got = append(got, c)
+	}
+	want := []call{{0x55, time.Time{}, old}, {0x55, old, newer}}
+	if len(got) != len(want) {
+		t.Fatalf("calls %+v", got)
+	}
+	for i := range want {
+		if got[i].node != want[i].node || !got[i].prev.Equal(want[i].prev) || !got[i].last.Equal(want[i].last) {
+			t.Fatalf("calls %+v, want %+v", got, want)
+		}
 	}
 }
 

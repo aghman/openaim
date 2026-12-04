@@ -31,7 +31,8 @@ import (
 // frame's Meshtastic `from` is unauthenticated (design §7.1). Buddies' node
 // numbers come only from REACH and PRESENCE bodies (updateReach,
 // receiveControl), and the radio's NodeDB only says whether a node was
-// heard recently (ReachTable.NodeDB).
+// heard recently (ReachTable.NodeDB), and when a buddy's node is heard
+// after a quiet spell, so that what waited for it goes (nodeHeard).
 
 // ChannelPSKLabel is hashed (SHA-256) into the OpenAIM channel's default
 // PSK. See DefaultChannelPSK.
@@ -142,7 +143,15 @@ func newRadioState(s *netState, o RadioOptions) (*radioState, error) {
 		o.ReconnectMax = DefaultRadioReconnectMax
 	}
 	o.ReconnectMax = max(o.ReconnectMax, o.ReconnectMin)
-	return &radioState{s: s, o: o, log: s.log.With("part", "radio")}, nil
+	rs := &radioState{s: s, o: o, log: s.log.With("part", "radio")}
+	prior := o.Config.OnNodeHeard
+	rs.o.Config.OnNodeHeard = func(node uint32, prev, last time.Time) {
+		if prior != nil {
+			prior(node, prev, last)
+		}
+		rs.nodeHeard(node, prev, last)
+	}
+	return rs, nil
 }
 
 func (rs *radioState) current() *mesh.Radio {
@@ -178,6 +187,21 @@ func (rs *radioState) nodeDB(node uint32) (time.Time, int, bool) {
 	}
 	ns, ok := r.Node(node)
 	return ns.LastHeard, ns.HopsAway, ok
+}
+
+// nodeHeard is the radio's OnNodeHeard (mesh.RadioConfig): when the radio
+// hears a buddy's node (theirs by an authenticated hint) after a quiet
+// spell of HeardWindow or more, or for the first time, their mesh route
+// goes from MeshNotHeard to MeshHeard, and the messages that waited for
+// the DM path go now (Router.MeshRouteChanged). For every other packet it
+// returns at once (ReachTable.NodeHeard). The radio connecting needs none
+// of this: RadioChanged flushes every buddy then, with the NodeDB the
+// radio starts with.
+func (rs *radioState) nodeHeard(node uint32, prev, last time.Time) {
+	for _, id := range rs.s.rch.NodeHeard(node, prev, last, rs.s.n.now()) {
+		rs.log.Debug("heard a buddy's node; flushing their queue", "buddy", id, "node", nodeID(node))
+		rs.s.rt.MeshRouteChanged(id)
+	}
 }
 
 // ---- the router's MeshSender
