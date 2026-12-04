@@ -189,6 +189,98 @@ func TestFileKeystore(t *testing.T) {
 	}
 }
 
+// TestFileKeystoreUpgrade: a keystore sealed under weaker parameters than
+// the current ones is re-sealed under them on Upgrade; one at or above them
+// is left alone, and no cost ever goes down. Cheap parameters stand in for
+// the old and new defaults.
+func TestFileKeystoreUpgrade(t *testing.T) {
+	oldP := fast                                                     // t=1, 8 MiB, p=1
+	newP := Params{Time: 2, MemoryKiB: 2 * minMemoryKiB, Threads: 2} // the raised defaults
+	path := filepath.Join(t.TempDir(), "identity.key")
+	seed := id(t, 5).Seed()
+	if err := (&FileKeystore{Path: path, Passphrase: []byte("pw"), Params: oldP}).Save(seed); err != nil {
+		t.Fatal(err)
+	}
+	paramsOnDisk := func() Params {
+		t.Helper()
+		blob, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := ParamsOf(MagicKeystore, blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// A wrong passphrase upgrades nothing, and leaves the file.
+	if _, _, up, err := (&FileKeystore{Path: path, Passphrase: []byte("nope"), Params: newP}).Upgrade(); up || !errors.Is(err, ErrWrongPassphrase) {
+		t.Fatalf("upgrade with a wrong passphrase: %v %v", up, err)
+	}
+	if p := paramsOnDisk(); p != oldP {
+		t.Fatalf("after a failed upgrade the file has %+v", p)
+	}
+
+	ks := &FileKeystore{Path: path, Passphrase: []byte("pw"), Params: newP}
+	from, to, up, err := ks.Upgrade()
+	if err != nil || !up || from != oldP || to != newP {
+		t.Fatalf("upgrade: %+v → %+v, %v, %v", from, to, up, err)
+	}
+	if p := paramsOnDisk(); p != newP {
+		t.Fatalf("upgraded file has %+v, want %+v", p, newP)
+	}
+	if got, err := ks.Load(); err != nil || !bytes.Equal(got, seed) {
+		t.Fatalf("load after the upgrade: %v", err)
+	}
+	if ents, _ := os.ReadDir(filepath.Dir(path)); len(ents) != 1 {
+		t.Fatalf("%d files in the keystore dir, want 1", len(ents))
+	}
+
+	// Current: nothing to do, and the file isn't touched.
+	before, _ := os.ReadFile(path)
+	if _, _, up, err := ks.Upgrade(); up || err != nil {
+		t.Fatalf("second upgrade: %v %v", up, err)
+	}
+	// Weaker "defaults" than the file's never downgrade it.
+	if _, _, up, err := (&FileKeystore{Path: path, Passphrase: []byte("pw"), Params: oldP}).Upgrade(); up || err != nil {
+		t.Fatalf("upgrade to weaker params: %v %v", up, err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Fatal("an upgrade with nothing to do rewrote the file")
+	}
+
+	// Mixed: more time but less memory than the file. Only the time goes
+	// up; the memory stays.
+	mixed := Params{Time: 3, MemoryKiB: minMemoryKiB, Threads: 1}
+	from, to, up, err = (&FileKeystore{Path: path, Passphrase: []byte("pw"), Params: mixed}).Upgrade()
+	if want := (Params{Time: 3, MemoryKiB: 2 * minMemoryKiB, Threads: 2}); err != nil || !up || from != newP || to != want || paramsOnDisk() != want {
+		t.Fatalf("mixed upgrade: %+v → %+v, %v, %v", from, to, up, err)
+	}
+
+	if _, _, _, err := (&FileKeystore{Path: filepath.Join(t.TempDir(), "none"), Passphrase: []byte("pw")}).Upgrade(); !errors.Is(err, ErrNoKey) {
+		t.Fatalf("upgrade of no file: %v", err)
+	}
+}
+
+func TestParamsWeaker(t *testing.T) {
+	d := DefaultParams
+	for _, c := range []struct {
+		p    Params
+		want bool
+	}{
+		{d, false},
+		{Params{Time: d.Time - 1, MemoryKiB: d.MemoryKiB, Threads: d.Threads}, true},
+		{Params{Time: d.Time, MemoryKiB: d.MemoryKiB / 2, Threads: d.Threads}, true},
+		{Params{Time: d.Time, MemoryKiB: d.MemoryKiB, Threads: 1}, false}, // lanes aren't a cost
+		{Params{Time: d.Time + 1, MemoryKiB: d.MemoryKiB * 2, Threads: d.Threads}, false},
+	} {
+		if got := c.p.Weaker(d); got != c.want {
+			t.Errorf("%+v.Weaker(defaults) = %v", c.p, got)
+		}
+	}
+}
+
 func TestDefaultParamsAccepted(t *testing.T) {
 	if err := DefaultParams.check(); err != nil {
 		t.Fatal(err)

@@ -132,3 +132,19 @@ func newKeystore(kind KeystoreMode, p Paths, pass []byte, passFn func() ([]byte,
 	}
 	return nil, fmt.Errorf("daemon: keystore kind %q", kind)
 }
+
+// upgradeKeystore re-seals the keystore file if it was sealed under weaker
+// Argon2id costs than the current ones (spec/backup.md §3.2). A failure is
+// logged, not fatal: the file is rewritten atomically, so the old one still
+// opens.
+func (n *Node) upgradeKeystore(fk *keystore.FileKeystore) {
+	from, to, upgraded, err := fk.Upgrade()
+	switch {
+	case err != nil:
+		n.log.Warn("re-sealing the keystore under stronger KDF costs failed; keeping it as it is", "err", err)
+	case upgraded:
+		n.log.Info("keystore re-sealed under stronger KDF costs",
+			"from", fmt.Sprintf("t=%d m=%dKiB p=%d", from.Time, from.MemoryKiB, from.Threads),
+			"to", fmt.Sprintf("t=%d m=%dKiB p=%d", to.Time, to.MemoryKiB, to.Threads))
+	}
+}

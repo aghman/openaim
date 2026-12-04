@@ -53,6 +53,36 @@ const (
 	maxThreads   = 16
 )
 
+// Weaker reports whether p costs less than q in time or memory: a file
+// sealed under p should be re-sealed now that the defaults are q.
+// Parallelism isn't a cost an attacker pays, so it doesn't count.
+func (p Params) Weaker(q Params) bool {
+	return p.Time < q.Time || p.MemoryKiB < q.MemoryKiB
+}
+
+// Max is the stronger of p and q in each parameter, so moving a file from p
+// to p.Max(q) never lowers any cost.
+func (p Params) Max(q Params) Params {
+	return Params{Time: max(p.Time, q.Time), MemoryKiB: max(p.MemoryKiB, q.MemoryKiB), Threads: max(p.Threads, q.Threads)}
+}
+
+// ParamsOf reads the Argon2id parameters from an envelope of kind magic
+// without opening it.
+func ParamsOf(magic string, blob []byte) (Params, error) {
+	if len(blob) < headerLen+chacha20poly1305.Overhead || string(blob[:8]) != magic {
+		return Params{}, ErrFormat
+	}
+	if blob[8] != kdfArgon2id {
+		return Params{}, fmt.Errorf("%w: KDF %d", ErrFormat, blob[8])
+	}
+	p := Params{
+		Time:      binary.BigEndian.Uint32(blob[9:]),
+		MemoryKiB: binary.BigEndian.Uint32(blob[13:]),
+		Threads:   blob[17],
+	}
+	return p, p.check()
+}
+
 func (p Params) check() error {
 	if p.Time < 1 || p.Time > maxTime || p.MemoryKiB < minMemoryKiB || p.MemoryKiB > maxMemoryKiB || p.Threads < 1 || p.Threads > maxThreads {
 		return fmt.Errorf("%w: t=%d m=%d KiB p=%d", ErrParams, p.Time, p.MemoryKiB, p.Threads)
@@ -113,21 +143,11 @@ func Seal(magic string, pass, plaintext []byte, p Params) ([]byte, error) {
 
 // Open decrypts an envelope of kind magic.
 func Open(magic string, pass, blob []byte) ([]byte, error) {
-	if len(blob) < headerLen+chacha20poly1305.Overhead || string(blob[:8]) != magic {
-		return nil, ErrFormat
-	}
 	if len(blob) > headerLen+MaxPlaintext+chacha20poly1305.Overhead {
 		return nil, ErrFormat
 	}
-	if blob[8] != kdfArgon2id {
-		return nil, fmt.Errorf("%w: KDF %d", ErrFormat, blob[8])
-	}
-	p := Params{
-		Time:      binary.BigEndian.Uint32(blob[9:]),
-		MemoryKiB: binary.BigEndian.Uint32(blob[13:]),
-		Threads:   blob[17],
-	}
-	if err := p.check(); err != nil {
+	p, err := ParamsOf(magic, blob)
+	if err != nil {
 		return nil, err
 	}
 	hdr := blob[:headerLen]

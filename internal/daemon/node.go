@@ -40,9 +40,15 @@ type Config struct {
 	Passphrase     []byte
 	PassphraseFunc func() ([]byte, error)
 	// KeystoreParams are the Argon2id costs for files the daemon writes
-	// (backups); zero means keystore.DefaultParams.
+	// (backups, and the keystore file when it is re-sealed); zero means
+	// keystore.DefaultParams.
 	KeystoreParams keystore.Params
-	Logger         *slog.Logger // nil discards
+	// NoKeystoreUpgrade keeps a keystore file sealed under weaker Argon2id
+	// costs than KeystoreParams as it is. By default Open re-seals it under
+	// the stronger costs (spec/backup.md §3.2); the OS keychain is never
+	// touched.
+	NoKeystoreUpgrade bool
+	Logger            *slog.Logger // nil discards
 	// Now is the node's clock, used for timestamps and the handle re-check
 	// schedule; nil means time.Now.
 	Now func() time.Time
@@ -206,6 +212,9 @@ func Open(ctx context.Context, cfg Config) (_ *Node, err error) {
 		return nil, err
 	case string(have) != string(pub[:]):
 		return nil, ErrIdentityMismatch
+	}
+	if fk, ok := ks.(*keystore.FileKeystore); ok && !cfg.NoKeystoreUpgrade {
+		n.upgradeKeystore(fk)
 	}
 
 	n.started = n.now()

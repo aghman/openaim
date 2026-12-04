@@ -140,7 +140,7 @@ func TestInitRestoreRun(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan result, 1)
 	// "run" is the default command. On the network, but only on loopback.
-	go func() { done <- runCmd(runCtx, "", vars, "--listen", "/ip4/127.0.0.1/tcp/0") }()
+	go func() { done <- runCmd(runCtx, "", vars, "--listen", "/ip4/127.0.0.1/tcp/0", "--no-keystore-upgrade") }()
 	sock := daemon.PathsFor(dir2).Socket
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		if _, err := os.Lstat(sock); err == nil {

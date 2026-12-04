@@ -177,6 +177,67 @@ func TestAutoKeystore(t *testing.T) {
 	}
 }
 
+// TestKeystoreUpgrade: Open re-seals a keystore file made under weaker
+// Argon2id costs than its own (the defaults rose), unless told not to, and
+// never lowers them. fast and stronger stand in for the old and new
+// defaults.
+func TestKeystoreUpgrade(t *testing.T) {
+	stronger := keystore.Params{Time: 2, MemoryKiB: 16 << 10, Threads: 1}
+	dir := tempDir(t)
+	if _, err := Init(ctx, initCfg(dir)); err != nil { // sealed under fast
+		t.Fatal(err)
+	}
+	onDisk := func() keystore.Params {
+		t.Helper()
+		blob, err := os.ReadFile(PathsFor(dir).Keystore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := keystore.ParamsOf(keystore.MagicKeystore, blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	openWith := func(cfg Config) *Node {
+		t.Helper()
+		cfg.DataDir, cfg.Passphrase = dir, testPass
+		n, err := Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Turned off: the file stays as it is.
+	n := openWith(Config{KeystoreParams: stronger, NoKeystoreUpgrade: true})
+	id := n.Identity()
+	n.Close()
+	if p := onDisk(); p != fast {
+		t.Fatalf("with the upgrade off, the keystore has %+v", p)
+	}
+
+	// On (the default): re-sealed under the stronger costs, same identity.
+	n = openWith(Config{KeystoreParams: stronger})
+	if n.Identity() != id {
+		t.Fatal("the re-sealed keystore holds another identity")
+	}
+	n.Close()
+	if p := onDisk(); p != stronger {
+		t.Fatalf("upgraded keystore has %+v, want %+v", p, stronger)
+	}
+
+	// Weaker costs than the file's never downgrade it.
+	n = openWith(Config{KeystoreParams: fast})
+	if n.Identity() != id {
+		t.Fatal("identity changed")
+	}
+	n.Close()
+	if p := onDisk(); p != stronger {
+		t.Fatalf("opening with weaker costs left %+v", p)
+	}
+}
+
 func TestParseKeystoreMode(t *testing.T) {
 	for _, s := range []string{"", "auto", "keychain", "file"} {
 		if m, err := ParseKeystoreMode(s); err != nil || string(m) != s {

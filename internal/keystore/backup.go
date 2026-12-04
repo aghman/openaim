@@ -101,15 +101,22 @@ type FileKeystore struct {
 // ErrNoKey is returned by Load when no key has been saved yet.
 var ErrNoKey = errors.New("keystore: no identity key stored")
 
+func (k *FileKeystore) params() Params {
+	if k.Params == (Params{}) {
+		return DefaultParams
+	}
+	return k.Params
+}
+
 // Save stores the seed, replacing any previous file atomically. The file is
 // readable only by its owner.
 func (k *FileKeystore) Save(seed []byte) error {
+	return k.save(seed, k.params())
+}
+
+func (k *FileKeystore) save(seed []byte, p Params) error {
 	if len(seed) != 32 {
 		return errors.New("keystore: seed must be 32 bytes")
-	}
-	p := k.Params
-	if p == (Params{}) {
-		p = DefaultParams
 	}
 	blob, err := Seal(MagicKeystore, k.Passphrase, seed, p)
 	if err != nil {
@@ -134,6 +141,39 @@ func (k *FileKeystore) Load() ([]byte, error) {
 		return nil, fmt.Errorf("%w: %d-byte seed", ErrFormat, len(seed))
 	}
 	return seed, nil
+}
+
+// Upgrade re-seals the keystore file when the Argon2id parameters it was
+// sealed with are Weaker than the keystore's own (Params, else
+// DefaultParams), as after the defaults rise (spec/backup.md §3.2). The new
+// parameters are the stronger of the two in each cost (Params.Max), so
+// none ever goes down. The file is opened with the passphrase first and
+// rewritten atomically: a failure leaves the old file as it was. It
+// returns the file's parameters before and after, and whether it rewrote
+// it.
+func (k *FileKeystore) Upgrade() (from, to Params, upgraded bool, err error) {
+	blob, err := os.ReadFile(k.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Params{}, Params{}, false, ErrNoKey
+	} else if err != nil {
+		return Params{}, Params{}, false, err
+	}
+	if from, err = ParamsOf(MagicKeystore, blob); err != nil {
+		return from, from, false, err
+	}
+	want := k.params()
+	if !from.Weaker(want) {
+		return from, from, false, nil
+	}
+	seed, err := Open(MagicKeystore, k.Passphrase, blob)
+	if err != nil {
+		return from, from, false, err
+	}
+	to = from.Max(want)
+	if err := k.save(seed, to); err != nil {
+		return from, from, false, err
+	}
+	return from, to, true, nil
 }
 
 // writeFileAtomic writes data to a temporary file in the same directory,

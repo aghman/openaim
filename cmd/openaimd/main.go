@@ -285,6 +285,8 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 		"DHT server mode and a circuit relay service, listening on port 4001 unless --listen says otherwise; "+
 		"for operators of publicly reachable machines")
 	natPortMap := fs.Bool("upnp", false, "try to open a port on the home router with UPnP / NAT-PMP")
+	noKeystoreUpgrade := fs.Bool("no-keystore-upgrade", false, "don't re-seal a keystore file made under weaker "+
+		"passphrase-hashing (Argon2id) costs than this version's defaults (by default it is re-sealed at unlock)")
 	metricsListen := fs.String("metrics-listen", "", "serve local metrics in the Prometheus text format at http://ADDR/metrics "+
 		"(host:port, e.g. 127.0.0.1:9464); loopback only unless --public (default: not served)")
 	var listen []string
@@ -355,7 +357,7 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 	}
 	err = api.Run(ctx, api.Config{
 		Config: daemon.Config{
-			DataDir: dir, Keystore: mode, KeystoreParams: keystoreParams, Logger: log,
+			DataDir: dir, Keystore: mode, KeystoreParams: keystoreParams, NoKeystoreUpgrade: *noKeystoreUpgrade, Logger: log,
 			// Asked only if the identity uses the file keystore.
 			PassphraseFunc: func() ([]byte, error) { return c.passphrase(e, false) },
 			HandleRegistry: *registry, DoHResolvers: resolvers,

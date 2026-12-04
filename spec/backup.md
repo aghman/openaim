@@ -77,10 +77,26 @@ over stdin, never on the command line). It's the same trade-off as an SSH agent.
 even from the user's other programs, as long as the passphrase isn't cached. Users choose. If no keychain answers (for
 example, a Linux server with no D-Bus session), the daemon falls back to the file.
 
+### 3.2 Re-sealing when the defaults rise
+
+The cost parameters in a keystore file are the ones it was sealed with. When a newer daemon's defaults (§1) are higher,
+the daemon re-seals the file the next time it unlocks it with the passphrase:
+
+- **When:** the file's `t` or `m` is below the current default. `p` isn't a cost an attacker pays, so it alone never
+  triggers a re-seal.
+- **Never a downgrade:** the new parameters are the higher of the file's and the defaults' in each of `t`, `m` and `p`.
+  A file sealed under higher costs than the defaults (a later version's, or chosen by hand) keeps them.
+- **How:** the seed is decrypted with the passphrase just entered and sealed again under a fresh salt and nonce, then
+  written atomically (§3). A failure is logged and the old file stays; the daemon carries on with the seed it unlocked.
+  A successful re-seal is logged with the old and new parameters.
+- **Opt-out:** `openaimd run --no-keystore-upgrade` leaves the file as it is, e.g. on a slow machine where the new costs
+  would make every unlock too slow.
+- **Scope:** only the keystore file. The OS keychain (§3.1) holds the seed without a KDF, and backup files (§2) belong
+  to the user and are never rewritten; a new export uses the current defaults.
+
 ## 4. Open questions
 
 - **Passphrase policy:** minimum length or strength checks are the UI's job. The format accepts any non-empty passphrase.
-- **Upgrading the KDF:** when defaults rise, should the daemon re-seal the keystore under new parameters the next time it opens?
 - **The recovery key isn't in the phrase.** The 24-word phrase encodes the identity seed only (wire.md §4.5), and the recovery seed
   is only in the backup file. A user who keeps the phrase but loses the file can restore their identity but can't sign a rotation
   (wire.md §4.6), so after a compromise they'd have to re-add every buddy. Options: show a second phrase for the recovery seed at

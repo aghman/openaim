@@ -31,7 +31,8 @@ bin/openaimd run --public      # a relay + DHT bootstrap node with a fixed peer 
 
 The keystore passphrase comes from `--passphrase-file`, `$OPENAIM_PASSPHRASE`, or a terminal prompt
 without echo; Ctrl-C at any passphrase prompt (here, `openaim backup export`, `openaim tui`) stops at once,
-with exit status 130.
+with exit status 130. A keystore file sealed under weaker passphrase-hashing costs than this version's
+defaults is re-sealed under them at unlock ([spec/backup.md §3.2](spec/backup.md); `--no-keystore-upgrade` keeps it).
 No community bootstrap or relay nodes are operated yet: list one you run (`--public`) in both daemons'
 `network.json`. How the daemon wires the network is in [docs/network.md](docs/network.md).
 Regenerate the API stubs with `scripts/gen-apipb.sh` (needs `protoc-gen-go` and `protoc-gen-go-grpc`).
