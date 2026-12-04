@@ -22,6 +22,9 @@ until the heartbeat timeout.
 - `ip.Sessions` drops events when its queue is full (`EventDrops`). When the count has risen, the daemon's session
   event loop waits until the queue is empty, then compares the sessions that are up (`Sessions.Peers`) with what
   it has learned from events and with what presence has (`SessionPeers`), and makes up the missing Ups and Downs.
+- A peer that stops being attributed to a buddy while its session is up (the oldest beyond the 4 peers remembered
+  per buddy, or one now attributed to another buddy) gets a `SessionDown` for that buddy at once. Its real Down
+  later is then ignored.
 
 Outputs: PRESENCE bodies through `Sender.SendPresence(ctx, Recipient, *Presence)`, where only the
 Tracker can make a `Recipient`, and only for an accepted buddy. `Events()` gives buddy `Transition`s,

@@ -640,3 +640,104 @@ func TestNetworkSessionDownDropped(t *testing.T) {
 		t.Fatal("a still has a live route to b")
 	}
 }
+
+// TestNetworkEvictedPeerSessionDown: a buddy's peer that is pushed out of
+// the maxPeersPerBuddy they are remembered with while its session is up
+// (and it isn't the one we keep) is no longer attributed to them, so the
+// session event loop would never tell presence it went down. Presence is
+// told it is down for them when it is evicted: the door-close grace starts
+// and ends on time, and the real Down later is harmless (openaim-nxb.67).
+func TestNetworkEvictedPeerSessionDown(t *testing.T) {
+	r := nettest.StartRelay(t, nil)
+	const buddyTimeout = 30 * time.Second
+	a := newNetDaemon(t, "alice", r, func(o *NetworkOptions) { o.BuddyTimeout = buddyTimeout })
+	b := newNetDaemon(t, "bob", r, func(o *NetworkOptions) { o.HeartbeatInterval, o.BuddyTimeout = time.Hour, 3*time.Hour })
+	befriend(t, a, b)
+	bKey, bPeer := b.Identity(), b.net.node.ID()
+	id := mustBuddy(t, a.Node, bKey).ID
+	waitUntil(t, "a's session with b up and told", func() bool {
+		ps, ok := a.net.sess.Peer(bPeer)
+		st, _ := a.net.pres.Buddy(bKey)
+		return ok && ps.Up && st.Connected
+	})
+	// Every PRESENCE b sent taken first: none arrives after the eviction.
+	if err := b.net.pres.WaitSent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sent := b.net.pres.Stats().Sent
+	waitUntil(t, "a to take every PRESENCE b sent", func() bool {
+		st := a.net.pres.Stats()
+		return st.Received+st.Stale >= sent
+	})
+
+	// a stops keeping b's peer (as when b moves to a new one) with its
+	// session still up, and maxPeersPerBuddy newer peers are attributed to
+	// b (from b's REACH, say).
+	a.net.mu.Lock()
+	delete(a.net.kept, bKey)
+	a.net.mu.Unlock()
+	ia := a.mark()
+	start := time.Now()
+	for i := range maxPeersPerBuddy {
+		p, err := lpeer.Decode(testPeerID(t, byte(100+i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.net.attribute(id, bKey, p, false)
+	}
+	a.net.mu.Lock()
+	_, still := a.net.peerOf[bPeer]
+	a.net.mu.Unlock()
+	if still {
+		t.Fatal("b's peer was not evicted")
+	}
+	if ps, ok := a.net.sess.Peer(bPeer); !ok || !ps.Up {
+		t.Fatal("b's session went down meanwhile")
+	}
+	if st, _ := a.net.pres.Buddy(bKey); st.Connected || !st.InGrace {
+		t.Fatalf("after the eviction presence has %+v (%d sessions)", st, len(a.net.pres.SessionPeers()[bKey]))
+	}
+
+	// The real Down: not b's any more, nothing to tell.
+	b.net.sess.Close()
+	b.net.node.Close()
+	i := a.waitEvent(ia, "bob offline", presenceOf(bKey, Offline))
+	e := a.eventsSince(i - 1)[0]
+	if !e.BuddyPresence.DoorClose() || e.BuddyPresence.Reason != "door-close" {
+		t.Fatalf("bob went offline with %+v", e.BuddyPresence)
+	}
+	if d := time.Since(start); d < a.opts.PresenceGrace || d >= buddyTimeout {
+		t.Fatalf("offline after %v: want the %v grace, before the %v timeout", d, a.opts.PresenceGrace, buddyTimeout)
+	}
+	if ps := a.net.pres.SessionPeers()[bKey]; len(ps) != 0 {
+		t.Fatalf("presence still has %d sessions with b", len(ps))
+	}
+}
+
+// TestNetworkPeerMovedToAnotherBuddy: a peer with a session up that comes
+// to be attributed to another buddy is down for the first one in presence
+// (its Down would go to the other one only) and up for the other.
+func TestNetworkPeerMovedToAnotherBuddy(t *testing.T) {
+	r := nettest.StartRelay(t, nil)
+	long := func(o *NetworkOptions) { o.PresenceGrace, o.BuddyTimeout = time.Minute, 3*time.Minute }
+	a, b := newNetDaemon(t, "alice", r, long), newNetDaemon(t, "bob", r, long)
+	befriend(t, a, b)
+	bKey, bPeer := b.Identity(), b.net.node.ID()
+	waitUntil(t, "a's session with b up and told", func() bool {
+		ps, ok := a.net.sess.Peer(bPeer)
+		st, _ := a.net.pres.Buddy(bKey)
+		return ok && ps.Up && st.Connected
+	})
+	other := peer(t, 42).Public()
+	if err := a.net.pres.AddBuddy(other); err != nil {
+		t.Fatal(err)
+	}
+	a.net.attribute(0, other, bPeer, false)
+	got := a.net.pres.SessionPeers()
+	if len(got[bKey]) != 0 || !slices.Equal(got[other], []string{string(bPeer)}) {
+		t.Fatalf("presence has %d sessions with b and %d with the other buddy", len(got[bKey]), len(got[other]))
+	}
+	if st, _ := a.net.pres.Buddy(bKey); st.Connected || !st.InGrace {
+		t.Fatalf("b in presence: %+v", st)
+	}
+}

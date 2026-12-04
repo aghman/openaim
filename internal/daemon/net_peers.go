@@ -185,6 +185,12 @@ func (s *netState) heard(id int64, k identity.PublicKey, p lpeer.ID) {
 // attribute records that peer p belongs to buddy (id, k). live means we
 // just heard them on it: for an accepted buddy it becomes the peer we keep
 // a session with. If a session with p is up, presence is told.
+//
+// A peer that stops being attributed to a buddy (the oldest of theirs
+// beyond maxPeersPerBuddy, or p, if it was another buddy's) may still have
+// a session up, and the session event loop goes by peerOf: its Down would
+// never reach presence for that buddy. So presence is told it is down for
+// them now (unattributed).
 func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bool) {
 	if p == "" {
 		return
@@ -195,7 +201,10 @@ func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bo
 		s.mu.Unlock()
 		return
 	}
+	prev, moved := s.peerOf[p]
+	moved = moved && prev != k
 	s.peerOf[p] = k
+	var evicted []lpeer.ID
 	ps := s.peers[k]
 	if i := slices.Index(ps, p); i != 0 {
 		if i > 0 {
@@ -207,6 +216,7 @@ func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bo
 			ps = ps[:len(ps)-1]
 			if s.peerOf[old] == k && s.kept[k] != old {
 				delete(s.peerOf, old)
+				evicted = append(evicted, old)
 			}
 		}
 		s.peers[k] = ps
@@ -230,7 +240,36 @@ func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bo
 			s.sess.Drop(drop)
 		}
 	}
+	// p first: with a session up on p, presence doesn't see the buddy's
+	// last session go down (and start the grace) in between.
 	s.sessionUpIfUp(k, p)
+	s.unattributed(k, evicted...)
+	if moved {
+		s.unattributed(prev, p)
+	}
+}
+
+// unattributed tells presence that the sessions with ps, if it has them as
+// up for buddy k, are down for k: peerOf no longer names k for them, so the
+// session event loop would never tell presence when they go down. Ordered
+// with the loop and sessionUpIfUp by sessPresMu; a peer that peerOf names
+// k for again by then is left alone. A real Down that comes later for one
+// of them is harmless: the loop gives it to whichever buddy peerOf names
+// then, if any, and presence ignores a Down for a session it doesn't have.
+func (s *netState) unattributed(k identity.PublicKey, ps ...lpeer.ID) {
+	if len(ps) == 0 {
+		return
+	}
+	s.sessPresMu.Lock()
+	defer s.sessPresMu.Unlock()
+	for _, p := range ps {
+		s.mu.Lock()
+		ours := s.peerOf[p] == k
+		s.mu.Unlock()
+		if !ours {
+			s.pres.SessionDown(k, string(p))
+		}
+	}
 }
 
 // sessionUpIfUp tells presence that a session with p, attributed to buddy
