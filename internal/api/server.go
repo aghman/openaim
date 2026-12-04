@@ -56,6 +56,7 @@ func (s *server) GetStatus(ctx context.Context, _ *pb.GetStatusRequest) (*pb.Sta
 		QueuedMessages: uint32(st.QueuedMessages),
 		DataDir:        s.n.Paths().Dir,
 		Network:        networkPB(s.n.Network()),
+		Radio:          radioPB(s.n.Radio()),
 		HandleRegistry: s.n.Registry(),
 		HandleWarnings: uint32(st.HandleWarnings),
 		DisplayName:    st.DisplayName,

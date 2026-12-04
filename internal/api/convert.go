@@ -4,8 +4,10 @@ import (
 	"context"
 	"time"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/aghman/openaim/internal/airtime"
 	pb "github.com/aghman/openaim/internal/apipb"
 	"github.com/aghman/openaim/internal/daemon"
 	"github.com/aghman/openaim/internal/frame"
@@ -146,13 +148,44 @@ func messagePB(m daemon.Message) *pb.Message {
 			out.Delivery = pb.DeliveryState_DELIVERY_STATE_SENT
 		}
 		out.FragCount, out.AckedMask = uint32(m.FragCount), uint32(m.AckedMask)
+		out.Route, out.IpOnly = m.Route, m.IPOnly
 	}
 	return out
 }
 
 func messageUpdatePB(u daemon.MessageUpdate) *pb.MessageUpdate {
 	return &pb.MessageUpdate{MsgId: u.MsgID.String(), BuddyKey: u.Buddy.String(), Delivery: deliveryPB[u.State],
-		AckedMask: uint32(u.AckedMask), FragCount: uint32(u.FragCount), Attempts: uint32(u.Attempts)}
+		AckedMask: uint32(u.AckedMask), FragCount: uint32(u.FragCount), Attempts: uint32(u.Attempts),
+		Route: u.Route, Waiting: u.Waiting}
+}
+
+func radioPB(st *daemon.RadioStatus) *pb.RadioStatus {
+	if st == nil {
+		return nil
+	}
+	out := &pb.RadioStatus{
+		Spec: st.Spec, Connected: st.Connected, Node: st.Node, Since: ts(st.Since), Connects: uint32(st.Connects),
+		LastError: st.LastError, Region: st.Region, ModemPreset: st.ModemPreset, HopLimit: st.HopLimit,
+		HasTelemetry: !st.TelemetryAt.IsZero(), ChannelUtilization: st.ChannelUtilization, AirUtilTx: st.AirUtilTx,
+		QueueFree: st.QueueFree, QueueMaxlen: st.QueueMaxlen, Channel: st.Channel, ChannelIndex: st.ChannelIndex,
+		ChannelCreated: st.ChannelCreated, ChannelError: st.ChannelError, Nodes: uint32(st.Nodes),
+		FramesIn: st.FramesIn, FramesOut: st.FramesOut, SendFailures: st.SendFailures, DroppedFrames: st.DroppedFrames,
+	}
+	for _, w := range st.Warnings {
+		out.Warnings = append(out.Warnings, &pb.RadioWarning{Code: string(w.Code), Message: w.Message})
+	}
+	if a := st.Airtime; a != nil {
+		at := &pb.AirtimeStatus{DutyCyclePercent: a.DutyCycle, Budget: durationpb.New(a.Budget),
+			Used: durationpb.New(a.Used), Remaining: durationpb.New(a.Remaining), LocalUsed: durationpb.New(a.LocalUsed),
+			FromRadio: a.FromRadio, Busy: a.Busy}
+		for c := range airtime.Class(airtime.NumClasses) {
+			n := a.Counts[c]
+			at.Classes = append(at.Classes, &pb.AirtimeClass{Name: c.String(), Queued: uint32(a.Queued[c]),
+				Sent: n.Sent, Failed: n.Failed, Stale: n.Stale, Superseded: n.Superseded, Canceled: n.Canceled})
+		}
+		out.Airtime = at
+	}
+	return out
 }
 
 func buddyPresencePB(p daemon.BuddyPresence) *pb.Presence {

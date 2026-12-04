@@ -233,6 +233,72 @@ message Status {
   // --display-name), or empty. Clients use it for %n when they show a buddy's away
   // message, falling back to key_id.
   string display_name = 14;
+  // The Meshtastic radio (openaimd run --radio, docs/mesh.md). Unset when
+  // the daemon runs without one.
+  RadioStatus radio = 15;
+}
+
+// The Meshtastic radio's state, for `openaim status`.
+message RadioStatus {
+  string spec = 1; // what --radio named: a serial device or tcp:HOST[:PORT]
+  bool connected = 2;
+  // Our radio's node number (kept while disconnected); 0 until it first
+  // connected. Buddies learn it from our REACH and PRESENCE.
+  uint32 node = 3;
+  google.protobuf.Timestamp since = 4; // when it last connected
+  uint32 connects = 5;                 // connections since the daemon started
+  string last_error = 6;               // why the last attempt failed or ended
+  // The radio's LoRa config, while connected.
+  string region = 7;
+  string modem_preset = 8;
+  uint32 hop_limit = 9;
+  // The radio's own telemetry (DeviceMetrics), once it has reported.
+  bool has_telemetry = 10;
+  float channel_utilization = 11; // percent of the last minute heard busy
+  float air_util_tx = 12;         // percent of the last hour transmitting
+  uint32 queue_free = 13;         // TX queue slots free
+  uint32 queue_maxlen = 14;
+  // The OpenAIM channel on the radio (docs/mesh.md).
+  bool channel = 15;
+  uint32 channel_index = 16;
+  bool channel_created = 17; // the daemon created it at the last connect
+  string channel_error = 18;
+  uint32 nodes = 19; // nodes in the radio's NodeDB
+  // Setup problems that hurt privacy or stop OpenAIM working.
+  repeated RadioWarning warnings = 20;
+  // The airtime governor, once the radio first connected.
+  AirtimeStatus airtime = 21;
+  uint64 frames_in = 22;      // OpenAIM frames received
+  uint64 frames_out = 23;     // frames handed to the radio
+  uint64 send_failures = 24;  // frames the radio refused
+  uint64 dropped_frames = 25; // received frames dropped (queue full)
+}
+
+message RadioWarning {
+  string code = 1; // e.g. "region-unset", "channel-mqtt-uplink"
+  string message = 2;
+}
+
+// The airtime governor (docs/airtime.md).
+message AirtimeStatus {
+  double duty_cycle_percent = 1;
+  google.protobuf.Duration budget = 2;     // per hour
+  google.protobuf.Duration used = 3;       // counted against the budget now
+  google.protobuf.Duration remaining = 4;
+  google.protobuf.Duration local_used = 5; // our own sends in the last hour
+  bool from_radio = 6;                     // used is the radio's air_util_tx
+  bool busy = 7;                           // the channel is too busy for low classes
+  repeated AirtimeClass classes = 8;
+}
+
+message AirtimeClass {
+  string name = 1; // "im", "ack", "presence", "profile", "nearby"
+  uint32 queued = 2;
+  uint64 sent = 3;
+  uint64 failed = 4;
+  uint64 stale = 5;
+  uint64 superseded = 6;
+  uint64 canceled = 7;
 }
 
 // The IP transport's state, for `openaim status --verbose`.
@@ -362,11 +428,12 @@ message Buddy {
   // The most bytes of text (UTF-8, before compression) the buddy's next IM
   // can carry, for a counter: the IM layout's capacity (im_fragment_bytes ×
   // im_max_fragments) less the inner header, whose seq varint grows past
-  // seq 127. IMs are sealed in the mesh layout whatever the route, so a
-  // queued IM can take any route (design §8.3): 657 bytes, then 656. The
-  // first fragment carries im_fragment_bytes less the header (159 bytes),
-  // each later one im_fragment_bytes (166). 0 for a blocked buddy, who
-  // can't be messaged.
+  // seq 127. IMs that fit are sealed in the mesh layout whatever the
+  // route, so a queued IM can take any route (design §8.3): 657 bytes, then
+  // 656. The first fragment carries im_fragment_bytes less the header (159
+  // bytes), each later one im_fragment_bytes (166). A longer IM is sealed in
+  // the IP layout instead and can't go by radio (Message.ip_only). 0 for a
+  // blocked buddy, who can't be messaged.
   uint32 im_capacity_bytes = 23;
   uint32 im_fragment_bytes = 24;
   uint32 im_max_fragments = 25;
@@ -541,8 +608,10 @@ message CheckHandleResponse {
 
 message SendIMRequest {
   string buddy = 1; // BuddySelector
-  // UTF-8, non-empty, no control characters except newline and tab. It must
-  // fit the mesh layout, so the message can use any route.
+  // UTF-8, non-empty, no control characters except newline and tab. Text
+  // that fits the mesh layout (Buddy.im_capacity_bytes) can use any route;
+  // longer text, up to the IP layout's capacity, is IP-only
+  // (Message.ip_only).
   string text = 2;
 }
 
@@ -581,6 +650,12 @@ message Message {
   // (bit i = fragment i) the buddy acked.
   uint32 frag_count = 9;
   uint32 acked_mask = 10;
+  // Outgoing only: the route of its last send: "direct", "relay" or
+  // "mesh"; empty if not sent yet.
+  string route = 11;
+  // Outgoing only: too long for the mesh, so sealed for IP routes only
+  // (design §8.3); it waits while the buddy is reachable only by radio.
+  bool ip_only = 12;
 }
 
 // A change in an outgoing message's delivery: its first send, an ACK
@@ -592,6 +667,12 @@ message MessageUpdate {
   uint32 acked_mask = 4;
   uint32 frag_count = 5;
   uint32 attempts = 6; // sends so far
+  // The route of this send ("direct", "relay", "mesh"); empty when the
+  // update isn't a send.
+  string route = 7;
+  // Why it waits, when it can't be sent now: "ip-only" while the buddy is
+  // reachable only by radio and the message is IP-only.
+  string waiting = 8;
 }
 
 message HistoryRequest {
