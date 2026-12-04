@@ -15,46 +15,73 @@ import (
 
 // node is one side of a two-daemon test, wired the way the daemon will be:
 // Receiver → ReachTable.Heard + Router.Received, ReachTable.OnChange →
-// Router.RouteChanged, real sealing for ACKs.
+// Router.RouteChanged (OnMeshChange → MeshRouteChanged), real sealing for
+// ACKs.
 type node struct {
 	st    *store.Store
 	r     *Router
 	reach *ReachTable
 	recv  *frame.Receiver
 	tr    *fakeTransport
-	buddy int64 // the other side, in our store
+	mesh  *fakeMesh // the radio, if the node was made withRadio
+	buddy int64     // the other side, in our store
 	send  frame.ConvKey
 
 	mu        sync.Mutex
 	delivered map[frame.MsgID]int
 }
 
-func newNode(t *testing.T, c *fakeClock, jobs *atomic.Int64, send, recvKey frame.ConvKey, seed byte) *node {
-	n := &node{st: openStore(t), reach: NewReachTable(), tr: &fakeTransport{clock: c}, send: send,
-		delivered: map[frame.MsgID]int{}}
+func newNode(t *testing.T, c *fakeClock, jobs *atomic.Int64, send, recvKey frame.ConvKey, seed byte, mod ...func(*node, *Config)) *node {
+	n := &node{st: openStore(t), reach: NewReachTable(), tr: &fakeTransport{clock: c}, mesh: &fakeMesh{clock: c},
+		send: send, delivered: map[frame.MsgID]int{}}
 	n.buddy = addBuddy(t, n.st, seed)
 	kr := NewKeyring()
 	kr.Now = c.Now
 	kr.Set(n.buddy, recvKey)
 	n.recv = &frame.Receiver{Keys: kr, Dedup: n.st.Dedup(), Now: c.Now}
-	seal := func(_ context.Context, _ int64, ct frame.ContentType, b []byte) ([][]byte, error) {
+	seal := func(_ context.Context, _ int64, layout frame.Layout, ct frame.ContentType, b []byte) ([][]byte, error) {
 		now := c.Now()
 		in := frame.Inner{Type: ct, Time: frame.Timestamp(now), Body: b}
-		s, err := frame.Seal(send, send.Tag(frame.Day(now)), frame.LayoutIP, in.Marshal())
+		s, err := frame.Seal(send, send.Tag(frame.Day(now)), layout, in.Marshal())
 		if err != nil {
 			return nil, err
 		}
 		return s.Frames, nil
 	}
-	r, err := New(Config{Store: n.st, Transport: n.tr, Reach: n.reach, Seal: seal, Clock: c, jobs: jobs,
-		AckTimeout: time.Second, MaxRetryDelay: 10 * time.Second})
+	cfg := Config{Store: n.st, Transport: n.tr, Reach: n.reach, Seal: seal, Clock: c, jobs: jobs,
+		AckTimeout: time.Second, MaxRetryDelay: 10 * time.Second}
+	for _, f := range mod {
+		f(n, &cfg)
+	}
+	r, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { r.Close() })
 	n.r = r
 	n.reach.OnChange = r.RouteChanged
+	n.reach.OnMeshChange = r.MeshRouteChanged
 	return n
+}
+
+// withRadio gives the node its fake radio.
+func withRadio(n *node, c *Config) { c.Mesh = n.mesh }
+
+// receiveMesh is the daemon's inbound path for frames from the radio: no
+// IP route is learned from them.
+func (n *node) receiveMesh(via Arrival, frames [][]byte) {
+	for _, f := range frames {
+		res, err := n.recv.Accept(f)
+		if err != nil {
+			continue
+		}
+		if res.Status == frame.Delivered && res.Message.Inner.Type == frame.IM {
+			n.mu.Lock()
+			n.delivered[res.Header.MsgID]++
+			n.mu.Unlock()
+		}
+		n.r.Received(context.Background(), n.buddy, res, via)
+	}
 }
 
 // receive is the daemon's inbound path for frames from peer p.
@@ -72,7 +99,7 @@ func (n *node) receive(p peer.ID, frames [][]byte, now time.Time) {
 			n.delivered[res.Header.MsgID]++
 			n.mu.Unlock()
 		}
-		n.r.Received(context.Background(), n.buddy, res)
+		n.r.Received(context.Background(), n.buddy, res, ViaIP)
 	}
 }
 

@@ -523,6 +523,11 @@ func (s *netState) nextSeq() uint64 {
 // seal seals a one-off message to buddy k in the IP layout. Nothing is
 // persisted: these are sent once (or, for ACKs, re-made on demand).
 func (s *netState) seal(k identity.PublicKey, ct frame.ContentType, b []byte, seq uint64) ([][]byte, error) {
+	return s.sealIn(k, frame.LayoutIP, ct, b, seq)
+}
+
+// sealIn is seal in the given layout.
+func (s *netState) sealIn(k identity.PublicKey, layout frame.Layout, ct frame.ContentType, b []byte, seq uint64) ([][]byte, error) {
 	p, err := s.n.pair(k)
 	if err != nil {
 		return nil, err
@@ -530,7 +535,7 @@ func (s *netState) seal(k identity.PublicKey, ct frame.ContentType, b []byte, se
 	key := frame.NewConvKey(p.Send)
 	now := s.n.now()
 	in := frame.Inner{Type: ct, Time: frame.Timestamp(now), Seq: seq, Body: b}
-	sealed, err := frame.Seal(key, key.Tag(frame.Day(now)), frame.LayoutIP, in.Marshal())
+	sealed, err := frame.Seal(key, key.Tag(frame.Day(now)), layout, in.Marshal())
 	if err != nil {
 		return nil, err
 	}
@@ -538,12 +543,12 @@ func (s *netState) seal(k identity.PublicKey, ct frame.ContentType, b []byte, se
 }
 
 // sealAck is the router's Sealer. ACKs are unordered: seq 0.
-func (s *netState) sealAck(ctx context.Context, id int64, ct frame.ContentType, b []byte) ([][]byte, error) {
+func (s *netState) sealAck(ctx context.Context, id int64, layout frame.Layout, ct frame.ContentType, b []byte) ([][]byte, error) {
 	k, err := s.keyOf(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return s.seal(k, ct, b, 0)
+	return s.sealIn(k, layout, ct, b, 0)
 }
 
 // sendOneOff seals m for buddy (id, k) and sends it once along the buddy's

@@ -13,17 +13,20 @@ import (
 	pb "github.com/aghman/openaim/internal/wirepb"
 )
 
-// Source is where an IP reachability record came from (design §7.1).
+// Source is where a reachability record came from (design §7.1).
 type Source uint8
 
 const (
 	// FromSession: a fresh, authenticated frame from the buddy arrived over
 	// a live /openaim/msg/1 session from this peer (not a duplicate).
 	FromSession Source = iota + 1
-	// FromReach: an IP hint in a REACH (or BUDDY_ACCEPT) body from the buddy.
+	// FromReach: a hint in a REACH (or BUDDY_ACCEPT) body from the buddy.
 	FromReach
 	// FromRendezvous: a decrypted, verified rendezvous record.
 	FromRendezvous
+	// FromPresence: my_mesh_node in an authenticated PRESENCE body or mesh
+	// presence beacon from the buddy (mesh hints only).
+	FromPresence
 )
 
 func (s Source) String() string {
@@ -34,6 +37,8 @@ func (s Source) String() string {
 		return "reach"
 	case FromRendezvous:
 		return "rendezvous"
+	case FromPresence:
+		return "presence"
 	}
 	return "unknown"
 }
@@ -80,10 +85,11 @@ var (
 // hearing the buddy again, in case a session-down event was missed.
 const DefaultSessionHintTTL = 30 * time.Minute
 
-// ReachTable holds buddies' IP reachability (design §7.1) and implements
-// Reachability. It must be fed only from authenticated content: Heard for
-// fresh frames over a session, Update for REACH bodies and rendezvous
-// records. A record with a seq not above the highest already seen from its
+// ReachTable holds buddies' IP and mesh reachability (design §7.1) and
+// implements Reachability. It must be fed only from authenticated content:
+// Heard for fresh frames over a session, Update for REACH bodies and
+// rendezvous records, UpdateMesh for mesh hints in REACH and PRESENCE
+// bodies. A record with a seq not above the highest already seen from its
 // source, or past its expiry, is ignored, so replaying old records is
 // useless. It is safe for concurrent use.
 type ReachTable struct {
@@ -93,12 +99,21 @@ type ReachTable struct {
 	// SessionDown.
 	// Wire it to Router.RouteChanged.
 	OnChange func(buddyID int64)
+	// OnMeshChange, if set, is called (outside the table's lock) after
+	// every accepted UpdateMesh. Wire it to Router.MeshRouteChanged.
+	OnMeshChange func(buddyID int64)
 	// SessionTTL defaults to DefaultSessionHintTTL.
 	SessionTTL time.Duration
+	// NodeDB, if set, says when our radio last heard a mesh node. Without
+	// it no node counts as heard, so the mesh DM path is never used.
+	NodeDB NodeDB
+	// HeardWindow is how recently a node must have been heard for the DM
+	// path (design §7.2 rule 2); it defaults to DefaultHeardWindow.
+	HeardWindow time.Duration
 
 	mu      sync.Mutex
 	buddies map[int64]*reachEntry
-	learned uint64 // counts accepted Updates
+	learned uint64 // counts accepted Updates and UpdateMeshes
 }
 
 type reachEntry struct {
@@ -107,6 +122,12 @@ type reachEntry struct {
 	// learned is when (by ReachTable.learned) each advertised record was
 	// accepted, to break ties between records issued in the same second.
 	learned map[Source]uint64
+
+	// Mesh hints, under the same rules, with their own seqs: one REACH
+	// carries an IP and a mesh hint under one seq.
+	mesh        map[Source]MeshHint
+	meshMaxSeq  map[Source]uint64
+	meshLearned map[Source]uint64
 }
 
 // NewReachTable returns an empty table.
@@ -117,7 +138,8 @@ var _ Reachability = (*ReachTable)(nil)
 func (t *ReachTable) entry(id int64) *reachEntry {
 	e := t.buddies[id]
 	if e == nil {
-		e = &reachEntry{recs: map[Source]IPHint{}, maxSeq: map[Source]uint64{}, learned: map[Source]uint64{}}
+		e = &reachEntry{recs: map[Source]IPHint{}, maxSeq: map[Source]uint64{}, learned: map[Source]uint64{},
+			mesh: map[Source]MeshHint{}, meshMaxSeq: map[Source]uint64{}, meshLearned: map[Source]uint64{}}
 		t.buddies[id] = e
 	}
 	return e

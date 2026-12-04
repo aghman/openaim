@@ -22,7 +22,7 @@ func noJitter(c *Config) { c.Jitter = -1 }
 func TestForget(t *testing.T) {
 	h := newHarness(t, nil)
 	h.routeUp()
-	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: frame.MsgID{1}}, Have: 1})
+	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: frame.MsgID{1}}, Have: 1}, ViaIP)
 	h.r.Forget(h.buddy)
 	h.advance(time.Second, DefaultAckDelay)
 	if n := len(h.tr.all()); n != 0 {
@@ -416,7 +416,7 @@ func (b *buddySide) deliver(frames ...[]byte) []frame.Status {
 			b.t.Fatal(err)
 		}
 		st = append(st, res.Status)
-		b.h.r.Received(bg, b.h.buddy, res)
+		b.h.r.Received(bg, b.h.buddy, res, ViaIP)
 	}
 	return st
 }
@@ -498,12 +498,12 @@ func TestAckCoalescing(t *testing.T) {
 		ids[i] = frame.MsgID{byte(i), 0xAA}
 		in := frame.Inner{Type: frame.IM, Flags: frame.FlagAckRequested}
 		h.r.Received(bg, h.buddy, frame.Result{Status: frame.Delivered, Header: frame.Header{MsgID: ids[i]}, Have: 1,
-			Message: &frame.Message{MsgID: ids[i], Inner: in}})
+			Message: &frame.Message{MsgID: ids[i], Inner: in}}, ViaIP)
 	}
 	// Partials of one message merge into one entry.
 	pid := frame.MsgID{0xBB}
-	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: pid}, Have: 0b001})
-	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: pid}, Have: 0b100})
+	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: pid}, Have: 0b001}, ViaIP)
+	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: pid}, Have: 0b100}, ViaIP)
 	h.settle()
 	acks := h.tr.acks(t)
 	if len(acks) != 1 || len(acks[0].GetEntries()) != 32 {
@@ -537,7 +537,7 @@ func TestAckCoalescing(t *testing.T) {
 
 func TestAckWithoutRouteDropped(t *testing.T) {
 	h := newHarness(t, nil)
-	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: frame.MsgID{1}}, Have: 1})
+	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: frame.MsgID{1}}, Have: 1}, ViaIP)
 	h.advance(time.Second, DefaultAckDelay)
 	if n := len(h.tr.all()); n != 0 {
 		t.Fatalf("%d sends", n)
@@ -550,7 +550,7 @@ func TestAckWithoutRouteDropped(t *testing.T) {
 func TestTakeAcks(t *testing.T) {
 	h := newHarness(t, nil)
 	h.routeUp()
-	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: frame.MsgID{1}}, Have: 1})
+	h.r.Received(bg, h.buddy, frame.Result{Status: frame.Partial, Header: frame.Header{MsgID: frame.MsgID{1}}, Have: 1}, ViaIP)
 	got := h.r.TakeAcks(h.buddy, 32)
 	if len(got) != 1 || got[0].GetHave() != 1 {
 		t.Fatalf("TakeAcks %v", got)

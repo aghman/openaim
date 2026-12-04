@@ -13,7 +13,6 @@ import (
 
 	"github.com/aghman/openaim/internal/frame"
 	"github.com/aghman/openaim/internal/store"
-	pb "github.com/aghman/openaim/internal/wirepb"
 )
 
 // Defaults for Config's zero values.
@@ -69,6 +68,10 @@ type Config struct {
 	// It must not block.
 	OnEvent func(Event)
 	Log     *slog.Logger
+	// Mesh sends over the Meshtastic radio; nil means there is none, and
+	// only IP is used.
+	Mesh       MeshSender
+	MeshTiming MeshTiming
 
 	AckTimeout    time.Duration
 	MaxRetryDelay time.Duration
@@ -128,6 +131,7 @@ func (c Config) withDefaults() (Config, error) {
 	if c.jobs == nil {
 		c.jobs = new(atomic.Int64)
 	}
+	c.MeshTiming = c.MeshTiming.withDefaults()
 	return c, nil
 }
 
@@ -167,20 +171,27 @@ type Event struct {
 	AckedMask uint16
 	FragCount int
 	Attempts  int
-	// Route is the route the message's latest send actually took,
+	// Route is the route the message's latest send actually took:
 	// RouteDirect or RouteRelay, as the Transport reported it at send time
-	// (PathReporter); "" if unknown. It is kept in the store, so ACKs of
-	// messages sent before a restart carry it too.
+	// (PathReporter), or RouteMesh; "" if unknown. It is kept in the store,
+	// so ACKs of messages sent before a restart carry it too.
 	Route string
 	// FirstSent is when the message's frames first went out (kept in the
 	// store); zero if unknown.
 	FirstSent time.Time
+	// Waiting, if set, says why the message isn't being sent although the
+	// buddy has a route. Such an event changes no state; it is emitted once
+	// per message (and again after a restart).
+	Waiting WaitReason
 }
 
 // Routes in Event.Route.
 const (
 	RouteDirect = store.RouteDirect
 	RouteRelay  = store.RouteRelay
+	// RouteMesh: a mesh DM (delivered once the buddy's radio acked every
+	// fragment) or a mesh broadcast (delivered on the buddy's app ACK).
+	RouteMesh = store.RouteMesh
 )
 
 // eventOf is the event for an outbox entry in state st.
@@ -196,6 +207,11 @@ type Stats struct {
 	AcksSent, AckSendFailures, AckNoRoute    uint64 // ACK messages
 	AckEntriesSent, AckEntriesDropped        uint64
 	AckEntriesIn, UnknownAcks, BadAcks       uint64 // ACK entries received
+	// Mesh sends are counted in Sends, FramesSent, Retries and
+	// SendFailures too, and mesh ACKs in AcksSent.
+	MeshDMSends, MeshDMFailed, MeshBroadcasts, MeshFramesSent uint64
+	MeshRoundsSpent                                           uint64 // mesh rounds that ended unacked
+	MeshAcksSent                                              uint64 // ACK messages sent by mesh broadcast
 }
 
 type counters struct {
@@ -203,25 +219,38 @@ type counters struct {
 	acksSent, ackSendFailures, ackNoRoute            atomic.Uint64
 	ackEntriesSent, ackEntriesDropped                atomic.Uint64
 	ackEntriesIn, unknownAcks, badAcks               atomic.Uint64
+	meshDMSends, meshDMFailed, meshBroadcasts        atomic.Uint64
+	meshFramesSent, meshRoundsSpent, meshAcksSent    atomic.Uint64
 }
 
-// Router is the send policy v0 (design §7.2 rules 1 and 5) and the IP ACK
-// layer (design §8.8).
+// Router is the send policy (design §7.2 rules 1, 2 and 5; rules 3 and 4
+// are M3) and the ACK layers (design §8.8).
 //
 // Outgoing messages live in the store's outbox, sealed once (design §8.2).
-// When a buddy has an IP route, the router sends its queued messages oldest
-// first, one Transport.Send per message, with at most Window of them
-// awaiting an ACK. A message not fully acked is re-sent after a backoff,
-// with only the fragments its ACK bitmap lacks, always the stored bytes; it
-// is never sealed again. Without a route messages stay queued until
-// RouteChanged. Messages still unacked after Horizon are marked failed. All
-// retry state (attempts, last attempt, ACK bitmap) is in the store, so a new
-// Router on the same store resumes where the last one stopped.
+// The router sends a buddy's queued messages oldest first, each along the
+// first of these routes it has (docs/routing.md):
 //
-// Inbound, Received schedules ACKs for the buddy's DATA messages, coalesced
-// into ACK messages of up to 32 entries, sealed by the caller's Sealer and
-// sent once (ACKs are neither acked nor persisted), and applies ACKs the
-// buddy sent us.
+//  1. An IP route: one Transport.Send per message, with at most Window of
+//     them awaiting an ACK. A message not fully acked is re-sent after a
+//     backoff, with only the fragments its ACK bitmap lacks.
+//  2. The mesh DM path, for mesh-layout messages, when the buddy's node
+//     number is known from authenticated content and our radio heard the
+//     node recently: firmware acks only, one retry after a long backoff.
+//     When the node number is unknown, mesh broadcast instead: app ACKs
+//     with selective repeat, at most MaxBroadcastAttempts sends.
+//
+// Otherwise messages stay queued until RouteChanged, MeshRouteChanged or
+// RadioChanged (rule 5). IP-layout messages never go on the mesh. Every
+// send is the stored bytes; a message is never sealed again. Messages still
+// unacked after Horizon are marked failed. IP retry state (attempts, last
+// attempt, ACK bitmap) is in the store, so a new Router on the same store
+// resumes where the last one stopped; mesh rounds start over.
+//
+// Inbound, Received schedules ACKs for the buddy's DATA messages as their
+// arrival route says: over IP, coalesced into ACK messages of up to 32
+// entries; by mesh broadcast, up to MaxMeshAckEntries in one mesh frame;
+// none for mesh DMs. ACKs are sealed by the caller's Sealer and sent once
+// (neither acked nor persisted). It also applies ACKs the buddy sent us.
 type Router struct {
 	cfg    Config
 	clock  Clock
@@ -242,6 +271,9 @@ type Router struct {
 
 	ackMu sync.Mutex // serializes HandleAck's read-then-update, and send's record-then-emit
 	noAck *lru
+	// ipOnlyAck: messages from buddies of content types we don't know,
+	// whose duplicates arriving by mesh broadcast are acked on IP only.
+	ipOnlyAck *lru
 
 	n counters
 }
@@ -249,21 +281,37 @@ type Router struct {
 type job struct {
 	buddy int64
 	acks  bool
+	mesh  bool // with acks: the mesh ACK queue
 }
+
+// forceFlags say what a reachability update resets.
+type forceFlags uint8
+
+const (
+	forceIP   forceFlags = 1 << iota // IP backoff: unacked messages go again now
+	forceMesh                        // mesh rounds start over
+)
+
+func (f forceFlags) ip() bool   { return f&forceIP != 0 }
+func (f forceFlags) mesh() bool { return f&forceMesh != 0 }
 
 // bstate is a buddy's in-memory scheduling state. Everything durable is in
 // the store.
 type bstate struct {
-	queued, running, again, force bool
-	retry                         Timer // next flush
+	queued, running, again bool
+	force                  forceFlags
+	retry                  Timer // next flush
 
 	routeFails   int
 	routeRetryAt time.Time // after a Transport failure, wait until then
+	meshFails    int
+	meshRetryAt  time.Time // after a MeshSender.Broadcast failure, wait until then
 
-	acks      []*pb.AckEntry
-	ackIdx    map[frame.MsgID]int
-	ackQueued bool
-	ackTimer  Timer
+	// mesh and ipOnly are touched only by the buddy's flush job.
+	mesh   map[int64]*meshTry // by outbox ID
+	ipOnly map[int64]bool     // WaitIPOnly emitted
+
+	ipAcks, meshAcks ackQueue
 }
 
 // New starts a router's job dispatcher. Call Start to resume the outbox.
@@ -274,7 +322,7 @@ func New(cfg Config) (*Router, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Router{cfg: cfg, clock: cfg.Clock, log: cfg.Log, ctx: ctx, cancel: cancel,
-		buddies: map[int64]*bstate{}, noAck: newLRU(noAckMemory),
+		buddies: map[int64]*bstate{}, noAck: newLRU(noAckMemory), ipOnlyAck: newLRU(noAckMemory),
 		slots: make(chan struct{}, cfg.Workers), dials: make(chan struct{}, cfg.MaxDials)}
 	r.cond = sync.NewCond(&r.mu)
 	r.wg.Add(1)
@@ -337,9 +385,8 @@ func (r *Router) Close() error {
 		if st.retry != nil {
 			st.retry.Stop()
 		}
-		if st.ackTimer != nil {
-			st.ackTimer.Stop()
-		}
+		st.ipAcks.stopTimer()
+		st.meshAcks.stopTimer()
 	}
 	r.cfg.jobs.Add(-int64(len(r.queue)))
 	r.queue = nil
@@ -358,19 +405,23 @@ func (r *Router) Stats() Stats {
 		AcksSent: r.n.acksSent.Load(), AckSendFailures: r.n.ackSendFailures.Load(), AckNoRoute: r.n.ackNoRoute.Load(),
 		AckEntriesSent: r.n.ackEntriesSent.Load(), AckEntriesDropped: r.n.ackEntriesDropped.Load(),
 		AckEntriesIn: r.n.ackEntriesIn.Load(), UnknownAcks: r.n.unknownAcks.Load(), BadAcks: r.n.badAcks.Load(),
+		MeshDMSends: r.n.meshDMSends.Load(), MeshDMFailed: r.n.meshDMFailed.Load(),
+		MeshBroadcasts: r.n.meshBroadcasts.Load(), MeshFramesSent: r.n.meshFramesSent.Load(),
+		MeshRoundsSpent: r.n.meshRoundsSpent.Load(), MeshAcksSent: r.n.meshAcksSent.Load(),
 	}
 }
 
 // Kick asks the router to send the buddy's due messages: call it after
 // store.Enqueue. It doesn't block.
-func (r *Router) Kick(buddyID int64) { r.schedule(buddyID, false) }
+func (r *Router) Kick(buddyID int64) { r.schedule(buddyID, 0) }
 
 // RouteChanged reports an authenticated reachability update for the buddy
 // (a REACH body, a rendezvous record, a session coming up). The buddy's
 // unacked messages are sent again now, oldest first up to the window,
 // ignoring their backoff: earlier attempts may have gone to a dead route
-// (design §7.2 rule 5). It doesn't block.
-func (r *Router) RouteChanged(buddyID int64) { r.schedule(buddyID, true) }
+// (design §7.2 rule 5). Mesh rounds start over too (see MeshRouteChanged).
+// It doesn't block.
+func (r *Router) RouteChanged(buddyID int64) { r.schedule(buddyID, forceIP|forceMesh) }
 
 // Forget drops the buddy's in-memory state (timers, pending ACK entries),
 // for a removed or blocked buddy. Its outbox rows are the store's business.
@@ -385,12 +436,9 @@ func (r *Router) Forget(buddyID int64) {
 		st.retry.Stop()
 		st.retry = nil
 	}
-	if st.ackTimer != nil {
-		st.ackTimer.Stop()
-		st.ackTimer = nil
-	}
-	st.acks, st.ackIdx = nil, map[frame.MsgID]int{}
-	if !st.queued && !st.running && !st.ackQueued {
+	st.ipAcks.clear()
+	st.meshAcks.clear()
+	if !st.queued && !st.running && !st.ipAcks.queued && !st.meshAcks.queued {
 		// Otherwise a job still refers to the state; it finds nothing to
 		// do once the buddy's outbox rows are gone.
 		delete(r.buddies, buddyID)
@@ -400,22 +448,26 @@ func (r *Router) Forget(buddyID int64) {
 func (r *Router) state(id int64) *bstate {
 	st := r.buddies[id]
 	if st == nil {
-		st = &bstate{ackIdx: map[frame.MsgID]int{}}
+		st = &bstate{mesh: map[int64]*meshTry{}, ipOnly: map[int64]bool{},
+			ipAcks: newAckQueue(), meshAcks: newAckQueue()}
 		r.buddies[id] = st
 	}
 	return st
 }
 
-func (r *Router) schedule(id int64, force bool) {
+func (r *Router) schedule(id int64, force forceFlags) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return
 	}
 	st := r.state(id)
-	if force {
-		st.force = true
+	st.force |= force
+	if force.ip() {
 		st.routeFails, st.routeRetryAt = 0, time.Time{}
+	}
+	if force.mesh() {
+		st.meshFails, st.meshRetryAt = 0, time.Time{}
 	}
 	if st.running {
 		st.again = true
@@ -456,12 +508,12 @@ func (r *Router) dispatch() {
 		j := r.queue[0]
 		r.queue[0] = job{}
 		r.queue = r.queue[1:]
-		var force bool
+		var force forceFlags
 		st := r.buddies[j.buddy]
 		if !j.acks {
 			st.queued, st.running = false, true
 			force = st.force
-			st.force = false
+			st.force = 0
 		}
 		r.wg.Add(1)
 		r.mu.Unlock()
@@ -470,16 +522,16 @@ func (r *Router) dispatch() {
 }
 
 // run runs one job; it starts holding a slot.
-func (r *Router) run(j job, st *bstate, force bool) {
+func (r *Router) run(j job, st *bstate, force forceFlags) {
 	defer r.wg.Done()
 	defer r.cfg.jobs.Add(-1)
 	l := &lease{r: r, held: true}
 	defer l.release()
 	if j.acks {
-		// sendAcks clears ackQueued under the same lock that takes the
-		// entries, so entries arriving in between don't queue a second
-		// ACK job.
-		r.sendAcks(j.buddy, l)
+		// sendAcks clears the queue's queued flag under the same lock that
+		// takes the entries, so entries arriving in between don't queue a
+		// second ACK job.
+		r.sendAcks(j.buddy, j.mesh, l)
 		return
 	}
 	wake := r.flush(j.buddy, force, l)
@@ -560,7 +612,15 @@ func (r *Router) RetryDelay(id int64, n int) time.Duration {
 
 // flush sends the buddy's due messages and returns when it next needs to
 // run (zero: only when kicked).
-func (r *Router) flush(id int64, force bool, l *lease) time.Time {
+//
+// Each message goes along the first route of the send policy (design §7.2)
+// it can take: 1. an IP route; 2. the mesh, by DM when the buddy's node is
+// known and heard, by broadcast when its node number is unknown, for
+// mesh-layout messages only; [3. gateway, 4. mailbox: M3]; 5. otherwise it
+// stays queued. An IP route is any route the Reachability gives, a live
+// session or an advertised record (a dial is cheap next to airtime); after
+// a Transport failure IP backs off and, meanwhile, the mesh is used.
+func (r *Router) flush(id int64, force forceFlags, l *lease) time.Time {
 	ctx := r.ctx
 	now := time.UnixMilli(r.clock.Now().UnixMilli()) // the store keeps milliseconds
 	var wake time.Time
@@ -578,19 +638,42 @@ func (r *Router) flush(id int64, force bool, l *lease) time.Time {
 		}
 		return wake
 	}
+
+	r.mu.Lock()
+	st := r.state(id)
+	routeRetryAt, meshRetryAt := st.routeRetryAt, st.meshRetryAt
+	r.mu.Unlock()
+	if force.mesh() {
+		for _, t := range st.mesh {
+			t.reset()
+		}
+	}
+	defer func() { // forget mesh progress of messages no longer queued
+		pending := make(map[int64]bool, len(msgs))
+		for _, m := range msgs {
+			pending[m.ID] = true
+		}
+		for oid := range st.mesh {
+			if !pending[oid] {
+				delete(st.mesh, oid)
+			}
+		}
+		for oid := range st.ipOnly {
+			if !pending[oid] {
+				delete(st.ipOnly, oid)
+			}
+		}
+	}()
 	if len(msgs) == 0 {
 		return wake
 	}
 
-	r.mu.Lock()
-	st := r.state(id)
-	routeRetryAt := st.routeRetryAt
-	r.mu.Unlock()
-	route, canSend := r.cfg.Reach.IPRoute(id, now)
-	if canSend && now.Before(routeRetryAt) {
-		canSend = false
+	route, ipOK := r.cfg.Reach.IPRoute(id, now)
+	if ipOK && now.Before(routeRetryAt) {
+		ipOK = false
 		at(routeRetryAt)
 	}
+	plan := r.meshPlan(id, now)
 
 	inflight := 0
 	for _, m := range msgs {
@@ -600,28 +683,53 @@ func (r *Router) flush(id int64, force bool, l *lease) time.Time {
 			continue
 		}
 		at(giveUp)
-		if m.Attempts > 0 && !force {
-			d := r.RetryDelay(m.ID, m.Attempts)
-			flightEnd := m.LastAttempt.Add(min(d, r.cfg.AckTimeout))
-			if now.Before(flightEnd) { // awaiting its ACK
+
+		// Rule 1: IP.
+		if ipOK {
+			if t := st.mesh[m.ID]; t != nil {
+				// Last sent on the mesh. IP wins, but a broadcast still
+				// awaiting its ACK is let be unless a route changed.
+				if t.flight && now.Before(t.wait) && !force.ip() {
+					inflight++
+					at(t.wait)
+					continue
+				}
+			} else if m.Attempts > 0 && !force.ip() {
+				d := r.RetryDelay(m.ID, m.Attempts)
+				flightEnd := m.LastAttempt.Add(min(d, r.cfg.AckTimeout))
+				if now.Before(flightEnd) { // awaiting its ACK
+					inflight++
+					at(flightEnd)
+					at(m.LastAttempt.Add(d))
+					continue
+				}
+				if now.Before(m.LastAttempt.Add(d)) { // backing off
+					at(m.LastAttempt.Add(d))
+					continue
+				}
+			}
+			if inflight >= r.cfg.Window {
+				continue // a flight ending, an ACK or a route change wakes us
+			}
+			ok, terr := r.send(ctx, l, route, m, now)
+			if ctx.Err() != nil {
+				return time.Time{}
+			}
+			if terr == nil {
+				if !ok { // store trouble; try again later
+					at(now.Add(r.cfg.AckTimeout))
+					continue
+				}
+				r.mu.Lock()
+				st.routeFails, st.routeRetryAt = 0, time.Time{}
+				r.mu.Unlock()
+				delete(st.mesh, m.ID)
 				inflight++
-				at(flightEnd)
-				at(m.LastAttempt.Add(d))
+				d := r.RetryDelay(m.ID, m.Attempts+1)
+				at(now.Add(min(d, r.cfg.AckTimeout)))
+				at(now.Add(d))
 				continue
 			}
-			if now.Before(m.LastAttempt.Add(d)) { // backing off
-				at(m.LastAttempt.Add(d))
-				continue
-			}
-		}
-		if !canSend || inflight >= r.cfg.Window {
-			continue // a flight ending, an ACK or a route change wakes us
-		}
-		ok, terr := r.send(ctx, l, route, m, now)
-		if ctx.Err() != nil {
-			return time.Time{}
-		}
-		if terr != nil {
 			r.log.Debug("router: send failed", "buddy", id, "peer", route.Peer, "err", terr)
 			r.mu.Lock()
 			st.routeFails++
@@ -630,26 +738,34 @@ func (r *Router) flush(id int64, force bool, l *lease) time.Time {
 			st.routeRetryAt = now.Add(r.RetryDelay(-id, st.routeFails))
 			at(st.routeRetryAt)
 			r.mu.Unlock()
-			canSend = false
-			continue
+			ipOK = false
+			// The IP route is down for now: on to the mesh.
 		}
-		if !ok { // store trouble; try again later
-			at(now.Add(r.cfg.AckTimeout))
-			continue
+
+		switch {
+		case plan.path != pathNone && m.Layout == frame.LayoutMesh:
+			// Rule 2: the mesh DM path, or the broadcast fallback when the
+			// node number is unknown (design §6.2).
+			r.meshStep(ctx, l, st, m, plan, force, now, &meshRetryAt, &inflight, at)
+			if ctx.Err() != nil {
+				return time.Time{}
+			}
+		case plan.path != pathNone:
+			// IP-layout frames can never go on the mesh (design §8.3).
+			r.noteIPOnly(st, m)
 		}
-		r.mu.Lock()
-		st.routeFails, st.routeRetryAt = 0, time.Time{}
-		r.mu.Unlock()
-		inflight++
-		d := r.RetryDelay(m.ID, m.Attempts+1)
-		at(now.Add(min(d, r.cfg.AckTimeout)))
-		at(now.Add(d))
+		// Rules 3 (a gateway the buddy named, never one on our own mesh)
+		// and 4 (the buddy's mailbox) are M3: they go here, for messages
+		// neither IP nor the mesh took.
+		//
+		// Rule 5: otherwise the message stays queued. RouteChanged,
+		// MeshRouteChanged and RadioChanged wake the buddy.
 	}
 	return wake
 }
 
-// send sends m's unacked fragments, exactly as stored, and records the
-// attempt. It reports whether it sent, and the Transport's error.
+// send sends m's unacked fragments over IP, exactly as stored, and records
+// the attempt. It reports whether it sent, and the Transport's error.
 func (r *Router) send(ctx context.Context, l *lease, route Route, m *store.OutgoingMeta, now time.Time) (bool, error) {
 	o, err := r.cfg.Store.Outgoing(ctx, m.ID)
 	if err != nil {
@@ -682,34 +798,42 @@ func (r *Router) send(ctx context.Context, l *lease, route Route, m *store.Outgo
 	if o.Attempts > 0 {
 		r.n.retries.Add(1)
 	}
-	// On a fast link the buddy's ACK can be applied while Send is still
-	// returning. Recording the attempt and emitting Sent under ackMu, the
-	// lock HandleAck applies and emits under, keeps a message's events in
-	// order (queued → sent → acked/failed): Sent is emitted only while the
-	// row is still queued, with the bitmap as it is now.
 	r.ackMu.Lock()
 	defer r.ackMu.Unlock()
-	if err := r.cfg.Store.RecordSend(ctx, m.ID, now, sentAt, path); err != nil {
+	return r.recordSendLocked(ctx, o, now, sentAt, path), nil
+}
+
+// recordSendLocked records an attempt of o (attempt time now, frames out at
+// sentAt, along path) and emits Sent if it was the first. It reports false
+// if the store failed. Call it with ackMu held.
+//
+// On a fast link the buddy's ACK can be applied while a send is still
+// returning. Recording the attempt and emitting Sent under ackMu, the lock
+// HandleAck applies and emits under, keeps a message's events in order
+// (queued → sent → acked/failed): Sent is emitted only while the row is
+// still queued, with the bitmap as it is now.
+func (r *Router) recordSendLocked(ctx context.Context, o *store.Outgoing, now, sentAt time.Time, path string) bool {
+	if err := r.cfg.Store.RecordSend(ctx, o.ID, now, sentAt, path); err != nil {
 		// The frames went out; without the record they'll be re-sent
 		// sooner than planned, which receivers tolerate.
 		if ctx.Err() == nil {
-			r.log.Error("router: recording an attempt", "outbox_id", m.ID, "err", err)
+			r.log.Error("router: recording an attempt", "outbox_id", o.ID, "err", err)
 		}
-		return false, nil
+		return false
 	}
 	if o.Attempts == 0 {
 		cur, err := r.cfg.Store.OutgoingByMsgID(ctx, o.BuddyID, o.MsgID)
 		if err != nil {
 			if ctx.Err() == nil && !errors.Is(err, store.ErrNotFound) {
-				r.log.Error("router: reading an outbox entry", "outbox_id", m.ID, "err", err)
+				r.log.Error("router: reading an outbox entry", "outbox_id", o.ID, "err", err)
 			}
-			return true, nil
+			return true
 		}
 		if cur.State == store.Queued {
 			r.emit(eventOf(&cur.Outgoing, Sent, cur.FragCount))
 		}
 	}
-	return true, nil
+	return true
 }
 
 func (r *Router) fail(ctx context.Context, m *store.OutgoingMeta) {

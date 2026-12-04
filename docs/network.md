@@ -77,7 +77,7 @@ and presence follows.
 
 ## Router, rendezvous, presence
 
-- **Router**: `SessionsTransport`, the ACK sealer (IP layout, seq 0, not persisted), `ReachTable.OnChange →
+- **Router**: `SessionsTransport`, the ACK sealer (the layout the router asks for, seq 0, not persisted), `ReachTable.OnChange →
   RouteChanged`. `SendIM` and BUDDY_ACCEPT go through the outbox; the router sends, retries and marks them acked.
   Router events for IMs become `message_updated` (queued → sent → acked, or failed). Blocking a buddy fails their
   queued messages.
@@ -108,4 +108,5 @@ timings; `TestNetworkRestart` restarts both daemons with stale addresses and rec
   node (`openaimd run --public`) listed in both `network.json` files.
 - An invite's contact hint names our current peer ID, which changes at the daily rotation (and every restart): an
   invite is good until then. Mailboxes (M3) fix this.
-- Mesh reachability in the router (M2), delivery tokens, gateways and mailboxes (M3).
+- Mesh routes: the router has them ([routing.md](routing.md)), but the daemon doesn't yet give it a radio, a NodeDB
+  or mesh hints (openaim-2zy.9). Delivery tokens, gateways and mailboxes are M3.

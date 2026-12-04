@@ -190,9 +190,20 @@ func (f *fakeTransport) acks(t *testing.T) []*pb.Ack {
 	return out
 }
 
-func fakeSeal(_ context.Context, _ int64, ct frame.ContentType, b []byte) ([][]byte, error) {
+// meshAckPrefix marks ACKs fakeSeal sealed in the mesh layout.
+var meshAckPrefix = []byte("MACK:")
+
+func fakeSeal(_ context.Context, _ int64, layout frame.Layout, ct frame.ContentType, b []byte) ([][]byte, error) {
 	if ct != frame.Ack {
 		return nil, errors.New("unexpected content type")
+	}
+	if layout == frame.LayoutMesh {
+		// One mesh frame holds an inner payload of up to 166 B, 7 of
+		// them the inner header.
+		if len(b) > frame.LayoutMesh.FragmentCapacity()-7 {
+			return nil, errors.New("mesh ACK too long for one frame")
+		}
+		return [][]byte{append(bytes.Clone(meshAckPrefix), b...)}, nil
 	}
 	return [][]byte{append(bytes.Clone(ackPrefix), b...)}, nil
 }
@@ -200,6 +211,7 @@ func fakeSeal(_ context.Context, _ int64, ct frame.ContentType, b []byte) ([][]b
 type fakeReach struct {
 	mu     sync.Mutex
 	routes map[int64]Route
+	mesh   map[int64]MeshDest
 }
 
 func (f *fakeReach) IPRoute(id int64, _ time.Time) (Route, bool) {
@@ -207,6 +219,151 @@ func (f *fakeReach) IPRoute(id int64, _ time.Time) (Route, bool) {
 	defer f.mu.Unlock()
 	r, ok := f.routes[id]
 	return r, ok
+}
+
+// MeshRoute is MeshUnknown unless setMesh said otherwise.
+func (f *fakeReach) MeshRoute(id int64, _ time.Time) MeshDest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d, ok := f.mesh[id]; ok {
+		return d
+	}
+	return MeshDest{State: MeshUnknown, Hops: -1}
+}
+
+func (f *fakeReach) setMesh(id int64, d MeshDest) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mesh == nil {
+		f.mesh = map[int64]MeshDest{}
+	}
+	f.mesh[id] = d
+}
+
+// meshRec is one MeshSender call.
+type meshRec struct {
+	at     time.Time
+	dm     bool
+	node   uint32
+	frames [][]byte
+	acked  []bool // a DM's firmware acks
+	err    error
+}
+
+// fakeMesh is a fake radio. ACKs sealed by fakeSeal in the mesh layout are
+// recognisable by their prefix.
+type fakeMesh struct {
+	clock *fakeClock
+	mu    sync.Mutex
+	down  bool
+	fail  error
+	calls []meshRec
+	// dmAck, if set, says whether the firmware gets frame f of a DM
+	// acked; nil acks everything.
+	dmAck func(f []byte) bool
+	// deliver, if set, is called with the frames that reach the other
+	// side: a DM's acked frames, or a broadcast's (loopback).
+	deliver func(via Arrival, frames [][]byte)
+}
+
+func (m *fakeMesh) Available() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.down
+}
+
+func (m *fakeMesh) setDown(down bool) {
+	m.mu.Lock()
+	m.down = down
+	m.mu.Unlock()
+}
+
+func (m *fakeMesh) setFail(err error) {
+	m.mu.Lock()
+	m.fail = err
+	m.mu.Unlock()
+}
+
+func (m *fakeMesh) SendDM(_ context.Context, node uint32, frames [][]byte) ([]bool, error) {
+	cp := cloneFrames(frames)
+	m.mu.Lock()
+	err, dmAck, deliver := m.fail, m.dmAck, m.deliver
+	acked := make([]bool, len(cp))
+	var through [][]byte
+	if err == nil {
+		for i, f := range cp {
+			acked[i] = dmAck == nil || dmAck(f)
+			if acked[i] {
+				through = append(through, f)
+			}
+		}
+	}
+	m.calls = append(m.calls, meshRec{at: m.clock.Now(), dm: true, node: node, frames: cp, acked: acked, err: err})
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if deliver != nil && len(through) > 0 {
+		deliver(ViaMeshDM, through)
+	}
+	return acked, nil
+}
+
+func (m *fakeMesh) Broadcast(_ context.Context, frames [][]byte) error {
+	cp := cloneFrames(frames)
+	m.mu.Lock()
+	err, deliver := m.fail, m.deliver
+	m.calls = append(m.calls, meshRec{at: m.clock.Now(), frames: cp, err: err})
+	m.mu.Unlock()
+	if err == nil && deliver != nil {
+		deliver(ViaMeshBroadcast, cp)
+	}
+	return err
+}
+
+func cloneFrames(frames [][]byte) [][]byte {
+	cp := make([][]byte, len(frames))
+	for i, b := range frames {
+		cp[i] = bytes.Clone(b)
+	}
+	return cp
+}
+
+func (m *fakeMesh) all() []meshRec {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.calls)
+}
+
+// data returns the successful mesh sends of DATA frames (no ACKs).
+func (m *fakeMesh) data() []meshRec {
+	var out []meshRec
+	for _, c := range m.all() {
+		if c.err == nil && !bytes.HasPrefix(c.frames[0], meshAckPrefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// acks returns the bodies of the ACKs broadcast successfully.
+func (m *fakeMesh) acks(t *testing.T) []*pb.Ack {
+	t.Helper()
+	var out []*pb.Ack
+	for _, c := range m.all() {
+		if c.err != nil || !bytes.HasPrefix(c.frames[0], meshAckPrefix) {
+			continue
+		}
+		if c.dm || len(c.frames) != 1 {
+			t.Fatalf("mesh ACK sent as %d frames, DM %v", len(c.frames), c.dm)
+		}
+		b, err := body.Unmarshal(frame.Ack, c.frames[0][len(meshAckPrefix):])
+		if err != nil {
+			t.Fatalf("router sent an invalid mesh ACK: %v", err)
+		}
+		out = append(out, b.(*pb.Ack))
+	}
+	return out
 }
 
 func (f *fakeReach) set(id int64, r Route) {
@@ -257,10 +414,12 @@ type harness struct {
 	st     *store.Store
 	clock  *fakeClock
 	tr     *fakeTransport
+	mesh   *fakeMesh // the radio, used if made by newMeshHarness
 	reach  *fakeReach
 	events *eventLog
 	jobs   *atomic.Int64
 	mod    func(*Config)
+	radio  bool
 	r      *Router
 	buddy  int64
 	key    frame.ConvKey // our send key toward the buddy
@@ -300,10 +459,20 @@ func randKey(t *testing.T) frame.ConvKey {
 }
 
 func newHarness(t *testing.T, mod func(*Config)) *harness {
+	return makeHarness(t, false, mod)
+}
+
+// newMeshHarness is newHarness with a radio (h.mesh).
+func newMeshHarness(t *testing.T, mod func(*Config)) *harness {
+	return makeHarness(t, true, mod)
+}
+
+func makeHarness(t *testing.T, radio bool, mod func(*Config)) *harness {
 	t.Helper()
 	c := newFakeClock()
-	h := &harness{t: t, st: openStore(t), clock: c, tr: &fakeTransport{clock: c}, reach: &fakeReach{},
-		events: &eventLog{}, jobs: new(atomic.Int64), mod: mod, peer: peer.ID("buddy-peer")}
+	h := &harness{t: t, st: openStore(t), clock: c, tr: &fakeTransport{clock: c}, mesh: &fakeMesh{clock: c},
+		reach: &fakeReach{}, events: &eventLog{}, jobs: new(atomic.Int64), mod: mod, radio: radio,
+		peer: peer.ID("buddy-peer")}
 	h.buddy = addBuddy(t, h.st, 1)
 	h.key = randKey(t)
 	h.r = h.newRouter()
@@ -313,6 +482,9 @@ func newHarness(t *testing.T, mod func(*Config)) *harness {
 func (h *harness) config() Config {
 	cfg := Config{Store: h.st, Transport: h.tr, Reach: h.reach, Seal: fakeSeal, Clock: h.clock,
 		OnEvent: h.events.add, jobs: h.jobs}
+	if h.radio {
+		cfg.Mesh = h.mesh
+	}
 	if h.mod != nil {
 		h.mod(&cfg)
 	}
@@ -347,14 +519,25 @@ func (h *harness) enqueue(n int) *store.Outgoing {
 	return enqueueTo(h.t, h.st, h.r, h.clock, h.buddy, h.key, n)
 }
 
+// enqueueIP is enqueue in the IP layout (IP-only content).
+func (h *harness) enqueueIP(n int) *store.Outgoing {
+	h.t.Helper()
+	return enqueueLayout(h.t, h.st, h.r, h.clock, h.buddy, h.key, n, frame.LayoutIP)
+}
+
 func enqueueTo(t *testing.T, s *store.Store, r *Router, c Clock, buddy int64, k frame.ConvKey, n int) *store.Outgoing {
+	t.Helper()
+	return enqueueLayout(t, s, r, c, buddy, k, n, frame.LayoutMesh)
+}
+
+func enqueueLayout(t *testing.T, s *store.Store, r *Router, c Clock, buddy int64, k frame.ConvKey, n int, l frame.Layout) *store.Outgoing {
 	t.Helper()
 	b := make([]byte, n)
 	rand.Read(b)
 	out, err := s.Enqueue(bg, buddy, func(seq uint64) (*frame.Sealed, frame.ContentType, error) {
 		now := c.Now()
 		in := frame.Inner{Type: frame.IM, Flags: frame.FlagAckRequested, Time: frame.Timestamp(now), Seq: seq, Body: b}
-		sealed, err := frame.Seal(k, k.Tag(frame.Day(now)), frame.LayoutMesh, in.Marshal())
+		sealed, err := frame.Seal(k, k.Tag(frame.Day(now)), l, in.Marshal())
 		return sealed, frame.IM, err
 	})
 	if err != nil {

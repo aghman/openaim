@@ -13,7 +13,8 @@ import (
 
 // Route is where a buddy can be reached over IP right now: a libp2p peer and
 // its addresses (none means "use an existing connection or remembered
-// addresses").
+// addresses"). Mesh destinations are MeshDest, and mesh frames go through
+// the MeshSender, not the Transport.
 type Route struct {
 	Peer  peer.ID
 	Addrs []ma.Multiaddr
@@ -45,14 +46,19 @@ type PathReporter interface {
 type Reachability interface {
 	// IPRoute returns the buddy's current IP route at now, if any.
 	IPRoute(buddyID int64, now time.Time) (Route, bool)
+	// MeshRoute returns what is known at now of the buddy's mesh
+	// reachability: its radio's node number from authenticated content,
+	// and whether our radio has heard that node recently.
+	MeshRoute(buddyID int64, now time.Time) MeshDest
 }
 
 // Sealer seals a one-off control message (an ACK) to a buddy: under the
-// buddy's send ConvKey and today's tag, in a layout the route carries. The
-// result is sent once and never persisted, so the router never holds
-// identity or conversation keys. The sealer picks the inner seq; ACKs are
-// unordered, so 0 is fine and saves a database write.
-type Sealer func(ctx context.Context, buddyID int64, ct frame.ContentType, body []byte) ([][]byte, error)
+// buddy's send ConvKey and today's tag, in layout: frame.LayoutIP for ACKs
+// sent over IP, frame.LayoutMesh for ACKs sent by mesh broadcast (which must
+// come out as one frame). The result is sent once and never persisted, so
+// the router never holds identity or conversation keys. The sealer picks the
+// inner seq; ACKs are unordered, so 0 is fine and saves a database write.
+type Sealer func(ctx context.Context, buddyID int64, layout frame.Layout, ct frame.ContentType, body []byte) ([][]byte, error)
 
 // Clock is the router's time source. Tests inject a fake one.
 type Clock interface {

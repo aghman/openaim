@@ -1,7 +1,8 @@
 // Package router decides where frames go and which conversation incoming
 // frames belong to (design §7): the conversation-tag keyring, buddies' IP
-// reachability (ReachTable), and the Router, which sends the sealed outbox
-// over IP, retries until acked and sends ACKs (send policy v0).
+// and mesh reachability (ReachTable), and the Router, which sends the sealed
+// outbox over IP or the mesh, retries until acked and sends ACKs (the send
+// policy, docs/routing.md).
 package router
 
 import (

@@ -58,15 +58,16 @@ func (n *Node) handleFrame(ctx context.Context, transport string, from lpeer.ID,
 	}
 	if res.Status != frame.Delivered {
 		if s != nil {
-			s.rt.Received(ctx, id, res) // ACK what we hold
+			s.rt.Received(ctx, id, res, router.ViaIP) // ACK what we hold
 		}
 		return res, nil
 	}
 	handled, err := n.receiveMessage(ctx, k, id, res.Message)
 	if s != nil && handled {
 		// After the message is stored: an ACK means "kept", and the router
-		// applies ACK bodies itself.
-		s.rt.Received(ctx, id, res)
+		// applies ACK bodies itself. Frames come only over IP so far; the
+		// mesh wiring (openaim-2zy.9) passes how each one arrived.
+		s.rt.Received(ctx, id, res, router.ViaIP)
 	}
 	return res, err
 }
