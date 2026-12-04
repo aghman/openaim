@@ -34,8 +34,20 @@ type Outgoing struct {
 	Attempts    int
 	CreatedAt   time.Time
 	LastAttempt time.Time // zero if never sent
-	Frames      [][]byte
+	// FirstSent is when its frames first went out (RecordSend); zero if
+	// never, or if that was before the store recorded it.
+	FirstSent time.Time
+	// SentRoute is the route of its latest send, RouteDirect or
+	// RouteRelay; "" if unknown.
+	SentRoute string
+	Frames    [][]byte
 }
+
+// Routes in Outgoing.SentRoute.
+const (
+	RouteDirect = "direct"
+	RouteRelay  = "relay"
+)
 
 // SealFunc builds and seals a message once it has been given its seq. It
 // runs inside the transaction that allocates the seq.
@@ -115,15 +127,18 @@ func enqueueTx(ctx context.Context, tx *sql.Tx, buddyID int64, seal SealFunc, re
 		ContentType: ct, Seq: seq, State: Queued, CreatedAt: time.UnixMilli(now.UnixMilli()), Frames: sealed.Frames}, nil
 }
 
-const outCols = "id, buddy_id, conv_tag, msg_id, layout, content_type, seq, state, acked_mask, attempts, created_at, last_attempt"
+const outCols = "id, buddy_id, conv_tag, msg_id, layout, content_type, seq, state, acked_mask, attempts, created_at, last_attempt, " +
+	"first_sent_at, sent_route"
 
 func scanOut(row interface{ Scan(...any) error }) (Outgoing, error) {
 	var o Outgoing
 	var tag, id []byte
 	var layout, ct int
 	var created int64
-	var last sql.NullInt64
-	if err := row.Scan(&o.ID, &o.BuddyID, &tag, &id, &layout, &ct, &o.Seq, &o.State, &o.AckedMask, &o.Attempts, &created, &last); err != nil {
+	var last, first sql.NullInt64
+	var route sql.NullString
+	if err := row.Scan(&o.ID, &o.BuddyID, &tag, &id, &layout, &ct, &o.Seq, &o.State, &o.AckedMask, &o.Attempts, &created, &last,
+		&first, &route); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return o, ErrNotFound
 		}
@@ -136,6 +151,10 @@ func scanOut(row interface{ Scan(...any) error }) (Outgoing, error) {
 	if last.Valid {
 		o.LastAttempt = time.UnixMilli(last.Int64)
 	}
+	if first.Valid {
+		o.FirstSent = time.UnixMilli(first.Int64)
+	}
+	o.SentRoute = route.String
 	return o, nil
 }
 
@@ -191,9 +210,29 @@ func (s *Store) Pending(ctx context.Context, buddyID int64) ([]*Outgoing, error)
 	return out, nil
 }
 
-// RecordAttempt notes that the message's frames were sent (again).
+// RecordAttempt notes that the message's frames were sent (again) at at:
+// RecordSend without a route.
 func (s *Store) RecordAttempt(ctx context.Context, id int64, at time.Time) error {
-	return s.update(ctx, "UPDATE outbox SET attempts = attempts + 1, last_attempt = ? WHERE id = ?", at.UnixMilli(), id)
+	return s.RecordSend(ctx, id, at, at, "")
+}
+
+// RecordSend notes that the message's frames were sent (again): at is the
+// attempt's time (last_attempt, which retries are timed from), sent when
+// the frames went out (kept as FirstSent if it is the first send), and route
+// the route they took (RouteDirect or RouteRelay; "" keeps the one known).
+func (s *Store) RecordSend(ctx context.Context, id int64, at, sent time.Time, route string) error {
+	var r any
+	switch route {
+	case "":
+	case RouteDirect, RouteRelay:
+		r = route
+	default:
+		return fmt.Errorf("store: unknown route %q", route)
+	}
+	return s.update(ctx,
+		`UPDATE outbox SET attempts = attempts + 1, last_attempt = ?,
+		   first_sent_at = coalesce(first_sent_at, ?), sent_route = coalesce(?, sent_route)
+		 WHERE id = ?`, at.UnixMilli(), sent.UnixMilli(), r, id)
 }
 
 // Ack merges an ACK entry's fragment bitmap into the buddy's message with

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/routing"
@@ -35,12 +34,6 @@ var (
 	ackAttemptBuckets = []float64{1, 2, 3, 5, 10}
 )
 
-// Bounds on the in-memory state behind the ACK latency.
-const (
-	maxTrackedSends = 4096 // messages sent and not yet acked
-	maxAckedEarly   = 256  // ACKs seen before their first-send event
-)
-
 // nodeMetrics are the node's own counters: the inbound frame path, handle
 // re-checks and key-change warnings.
 type nodeMetrics struct {
@@ -50,6 +43,7 @@ type nodeMetrics struct {
 
 	handleChecks, handleWarnings metrics.CounterVec
 	keyChanges                   metrics.Counter
+	presenceRotations            metrics.Counter
 }
 
 func newNodeMetrics(n *Node) *nodeMetrics {
@@ -78,6 +72,8 @@ func newNodeMetrics(n *Node) *nodeMetrics {
 		metrics.Result("moved", "unverified"))
 	m.keyChanges = r.Counter("openaim_key_change_warnings_total",
 		"Key-change warnings: a handle now names another key, or a buddy sent a recovery key other than the pinned one.")
+	m.presenceRotations = r.Counter("openaim_presence_key_rotations_total",
+		"Presence key rotations (after a buddy was removed or blocked), each sending the new key to every accepted buddy.")
 
 	fc := func(name, help string, get func(FirstContactStats) uint64) {
 		r.CounterFunc(name, help, func() uint64 { return get(n.FirstContactStats()) })
@@ -172,10 +168,6 @@ type netMetrics struct {
 	reservations metrics.CounterVec
 
 	dhtPuts, dhtGets, publishes, lookups metrics.CounterVec
-
-	mu         sync.Mutex
-	firstSent  map[int64]time.Time // outbox ID → first send
-	ackedEarly map[int64]struct{}  // acked before their first-send event
 }
 
 func newNetMetrics(r *metrics.Registry) *netMetrics {
@@ -183,11 +175,11 @@ func newNetMetrics(r *metrics.Registry) *netMetrics {
 	found := metrics.Result("ok", "not_found", "error")
 	return &netMetrics{
 		acks: r.CounterVec("openaim_acks_total",
-			"Outgoing messages fully acked, by the route at the time of the ACK.", metrics.Route),
+			"Outgoing messages fully acked, by the route their latest send took.", metrics.Route),
 		deliveryFailed: r.CounterVec("openaim_delivery_failures_total",
-			"Outgoing messages given up on, by the route at the time.", metrics.Route),
+			"Outgoing messages given up on, by the route their latest send took (none if never sent).", metrics.Route),
 		ackLatency: r.SummaryVec("openaim_ack_latency_seconds",
-			"Seconds from a message's first send to its full ACK (messages first sent by this run).",
+			"Seconds from a message's first send to its full ACK, by the route its latest send took.",
 			ackLatencyBuckets, metrics.Route),
 		ackAttm: r.SummaryVec("openaim_ack_attempts",
 			"Sends per fully acked message (1 = no retry).", ackAttemptBuckets, metrics.Route),
@@ -211,8 +203,6 @@ func newNetMetrics(r *metrics.Registry) *netMetrics {
 			"Rendezvous records published, by result.", ok),
 		lookups: r.CounterVec("openaim_rendezvous_lookups_total",
 			"Rendezvous lookups of buddies, by result.", found),
-		firstSent:  map[int64]time.Time{},
-		ackedEarly: map[int64]struct{}{},
 	}
 }
 
@@ -233,43 +223,33 @@ func foundLabel(err error, notFound error) string {
 	return "error"
 }
 
-// routerEvent records a delivery event: the first send (for the latency),
-// a full ACK, or giving up. route is asked only when needed.
+// routerEvent records a delivery event: a full ACK (with its latency from
+// the first send, both kept in the store, so messages resumed after a
+// restart count too), or giving up. The route label is the route the
+// message's latest send took (Event.Route); route, the route now, is asked
+// only when the router doesn't know (a transport that can't tell, a message
+// sent before the store kept it).
 func (m *netMetrics) routerEvent(e router.Event, now time.Time, route func() string) {
+	label := func() string {
+		if e.Route != "" {
+			return e.Route
+		}
+		return route()
+	}
 	switch e.State {
-	case router.Sent:
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if _, early := m.ackedEarly[e.OutboxID]; early {
-			// The ACK won the race with the send's event.
-			delete(m.ackedEarly, e.OutboxID)
-			return
-		}
-		if _, ok := m.firstSent[e.OutboxID]; !ok && len(m.firstSent) < maxTrackedSends {
-			m.firstSent[e.OutboxID] = now
-		}
 	case router.Acked:
-		m.mu.Lock()
-		sent, ok := m.firstSent[e.OutboxID]
-		delete(m.firstSent, e.OutboxID)
-		if !ok {
-			if len(m.ackedEarly) >= maxAckedEarly {
-				clear(m.ackedEarly)
-			}
-			m.ackedEarly[e.OutboxID] = struct{}{}
-		}
-		m.mu.Unlock()
-		r := route()
+		r := label()
 		m.acks.With(r).Inc()
 		m.ackAttm.With(r).Observe(float64(max(e.Attempts, 1)))
-		if ok {
-			m.ackLatency.With(r).Observe(max(now.Sub(sent), 0).Seconds())
+		if !e.FirstSent.IsZero() {
+			m.ackLatency.With(r).Observe(max(now.Sub(e.FirstSent), 0).Seconds())
 		}
 	case router.Failed:
-		m.mu.Lock()
-		delete(m.firstSent, e.OutboxID)
-		m.mu.Unlock()
-		m.deliveryFailed.With(route()).Inc()
+		if e.Attempts == 0 {
+			m.deliveryFailed.With("none").Inc() // never sent: no route
+			return
+		}
+		m.deliveryFailed.With(label()).Inc()
 	}
 }
 

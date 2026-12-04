@@ -32,7 +32,7 @@ openaimd run --metrics-listen 127.0.0.1:9464     # Prometheus text format at htt
 |-------|--------|
 | `kind` | `data`, `data_ip`, `first_contact`, `first_contact_ip` (from the frame's first byte), `other` |
 | `transport` | `ip`, `mesh`, `local` (frames handed in through `HandleFrame`), `other` |
-| `route` | `direct`, `relay` (the session with the buddy's route peer, or the route's addresses), `none` |
+| `route` | `direct`, `relay`, `none`. On delivery metrics, the route the message's latest send actually took, as the session reported it right after the send (kept in the outbox, so it survives restarts); for a message whose route wasn't recorded (sent before this was kept), the route now: the session with the buddy's route peer, or the route's addresses. `none` for a message given up on without ever being sent |
 | `result` | per metric: `ok`/`error`, `ok`/`not_found`/`error`, or a handle check result |
 
 ## Metrics
@@ -57,14 +57,15 @@ merged,blocked,wrong_type,overflow,data_requests}_total`.
 **Handles and keys:** `openaim_handle_checks_total{result=verified|moved|unverified|unreachable}` (background and
 manual re-checks), `openaim_handle_warnings_total{result=moved|unverified}` (warnings shown to the user), and
 `openaim_key_change_warnings_total`: a handle that now names another key, or a request or accept carrying a recovery
-key other than the pinned one.
+key other than the pinned one. `openaim_presence_key_rotations_total` counts presence key rotations (after removing or
+blocking a buddy), each of which sends the new key to every accepted buddy.
 
 **Delivery and ACKs** (with a network):
 
 | Metric | Meaning |
 |--------|---------|
-| `openaim_acks_total{route}` | outgoing messages fully acked, by the route when the ACK came |
-| `openaim_ack_latency_seconds{route}` | summary: acked time − first-send time, for messages first sent by this run |
+| `openaim_acks_total{route}` | outgoing messages fully acked, by the route their latest send took |
+| `openaim_ack_latency_seconds{route}` | summary: acked time − first-send time; the first send is kept in the outbox (`first_sent_at`, migration 0007), so messages resumed after a restart count too |
 | `openaim_ack_attempts{route}` | summary: sends per fully acked message (1 = no retry) |
 | `openaim_delivery_failures_total{route}` | messages given up on |
 | `openaim_router_event_drops_total` | delivery events dropped because the daemon fell behind |
@@ -93,5 +94,7 @@ heartbeats,broadcasts}_total`, and the gauge `openaim_buddies_online`. Also `ope
 
 - Airtime used against the budget, and radio channel utilization (M2, the mesh transport).
 - Gateway forwards, proof-of-work rejects, mailbox deposits and quota rejects (M2/M3).
-- The ACK latency covers messages first sent by the running daemon. Messages resumed after a restart count in
-  `openaim_acks_total` and `openaim_ack_attempts`, but not in the latency.
+- A diagnostics panel in the TUI and the GUI (design §9) showing these; today it's `openaim status --verbose` and
+  `openaim metrics`.
+- Messages sent before migration 0007 have no recorded first send or route: their ACKs count without a latency, by
+  the route at ACK time.

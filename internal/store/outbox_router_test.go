@@ -6,9 +6,51 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aghman/openaim/internal/frame"
 )
+
+func TestRecordSend(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "db"))
+	a := addBuddy(t, s, 1)
+	k := frame.NewConvKey([32]byte{7})
+	o, err := s.Enqueue(ctx, a, sealIM(k, "one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Outgoing(ctx, o.ID); !got.FirstSent.IsZero() || got.SentRoute != "" {
+		t.Fatalf("unsent: %+v", got)
+	}
+	sent := testNow.Add(20 * time.Millisecond)
+	if err := s.RecordSend(ctx, o.ID, testNow, sent, RouteRelay); err != nil {
+		t.Fatal(err)
+	}
+	// A retry: last_attempt moves, the first send stays; no route keeps
+	// the one known, a new one replaces it.
+	later := testNow.Add(time.Minute)
+	if err := s.RecordSend(ctx, o.ID, later, later, ""); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.OutgoingByMsgID(ctx, a, o.MsgID)
+	if err != nil || m.Attempts != 2 || !m.LastAttempt.Equal(later) || !m.FirstSent.Equal(sent) || m.SentRoute != RouteRelay {
+		t.Fatalf("after two sends: %+v, %v", m, err)
+	}
+	if err := s.RecordSend(ctx, o.ID, later, later, RouteDirect); err != nil {
+		t.Fatal(err)
+	}
+	// Ack returns them too.
+	acked, err := s.Ack(ctx, a, o.MsgID, 1)
+	if err != nil || acked.State != Acked || !acked.FirstSent.Equal(sent) || acked.SentRoute != RouteDirect {
+		t.Fatalf("acked: %+v, %v", acked, err)
+	}
+	if err := s.RecordSend(ctx, o.ID, later, later, "carrier pigeon"); err == nil {
+		t.Error("unknown route recorded")
+	}
+	if err := s.RecordSend(ctx, 999, later, later, ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown message: %v", err)
+	}
+}
 
 func TestRouterQueries(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "db"))

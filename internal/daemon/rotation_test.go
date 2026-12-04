@@ -104,6 +104,9 @@ func TestRemoveRotatesPresenceKey(t *testing.T) {
 	if !bytes.Equal(ownPresenceKey(t, alice), k0) {
 		t.Fatal("removing a pending_in buddy rotated the key")
 	}
+	if n := alice.Metrics().Value("openaim_presence_key_rotations_total"); n != 0 {
+		t.Fatalf("%v rotations counted", n)
+	}
 
 	// Removing Dave rotates it.
 	before := len(w.deliveries())
@@ -113,6 +116,9 @@ func TestRemoveRotatesPresenceKey(t *testing.T) {
 	k1 := ownPresenceKey(t, alice)
 	if bytes.Equal(k1, k0) {
 		t.Fatal("presence key not rotated")
+	}
+	if n := alice.Metrics().Value("openaim_presence_key_rotations_total"); n != 1 {
+		t.Fatalf("%v rotations counted, want 1", n)
 	}
 	if due, _ := alice.store.PresenceRotationDue(ctx); due {
 		t.Fatal("rotation still marked due")

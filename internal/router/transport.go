@@ -32,6 +32,14 @@ type Transport interface {
 	Send(ctx context.Context, r Route, frames [][]byte) error
 }
 
+// PathReporter is optionally implemented by a Transport: the route frames
+// just sent along r took, RouteDirect or RouteRelay, or "" if it can't
+// tell. The router asks right after a successful Send and carries the
+// answer in Event.Route.
+type PathReporter interface {
+	Path(r Route) string
+}
+
 // Reachability tells the router where a buddy is (design §7.1). It must be
 // fed only from authenticated content; ReachTable is the implementation.
 type Reachability interface {
@@ -72,4 +80,16 @@ type sessionsTransport struct{ s *ip.Sessions }
 
 func (t sessionsTransport) Send(ctx context.Context, r Route, frames [][]byte) error {
 	return t.s.Send(ctx, r.AddrInfo(), frames)
+}
+
+// Path is the path of the session with r's peer: the stream sends use.
+func (t sessionsTransport) Path(r Route) string {
+	ps, ok := t.s.Peer(r.Peer)
+	switch {
+	case !ok || !ps.Up:
+		return ""
+	case ps.Relayed:
+		return RouteRelay
+	}
+	return RouteDirect
 }

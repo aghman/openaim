@@ -97,8 +97,7 @@ func (r *Router) HandleAck(ctx context.Context, buddyID int64, ack *pb.Ack) (app
 		if o.State == store.Acked {
 			kick = true
 		}
-		r.emit(Event{BuddyID: buddyID, OutboxID: o.ID, MsgID: o.MsgID, State: stateOf(o),
-			AckedMask: o.AckedMask, FragCount: prev.FragCount, Attempts: o.Attempts})
+		r.emit(eventOf(o, stateOf(o), prev.FragCount))
 	}
 	return applied, unknown, nil
 }

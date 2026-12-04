@@ -135,6 +135,7 @@ func (n *Node) rotatePresenceLocked(ctx context.Context) ([]*pendingAccept, erro
 	for i, m := range msgs {
 		accs[i] = &pendingAccept{buddy: m.Buddy, out: m.Out, reach: n.peerReach(ctx, m.Buddy.ID)}
 	}
+	n.met.presenceRotations.Inc()
 	n.log.Info("presence key rotated", "buddies", len(accs))
 	return accs, nil
 }

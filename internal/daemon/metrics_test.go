@@ -140,28 +140,32 @@ func TestInboundFrameMetrics(t *testing.T) {
 	}
 }
 
-// TestRouterEventMetrics: the ACK latency is acked time minus first-send
-// time, attempts are recorded per acked message, an ACK that beats its
-// send's event yields no latency, and failures count.
+// TestRouterEventMetrics: the ACK latency is acked time minus the first
+// send the event carries (from the store, so it survives restarts), the
+// route label is the route the latest send took, falling back to the route
+// now when the event doesn't know it, attempts are recorded per acked
+// message, and failures count.
 func TestRouterEventMetrics(t *testing.T) {
 	r := metrics.New()
 	m := newNetMetrics(r)
 	t0 := time.Unix(1_700_000_000, 0)
-	route := func(s string) func() string { return func() string { return s } }
+	now := func(s string) func() string { return func() string { return s } }
 
-	m.routerEvent(router.Event{OutboxID: 1, State: router.Sent, Attempts: 1}, t0, route("relay"))
-	m.routerEvent(router.Event{OutboxID: 1, State: router.Sent, Attempts: 1}, t0.Add(time.Second), route("relay")) // no reset
-	m.routerEvent(router.Event{OutboxID: 1, State: router.Acked, Attempts: 3}, t0.Add(1500*time.Millisecond), route("relay"))
-	m.routerEvent(router.Event{OutboxID: 2, State: router.Sent, Attempts: 1}, t0, route("direct"))
-	m.routerEvent(router.Event{OutboxID: 2, State: router.Acked, Attempts: 1}, t0.Add(250*time.Millisecond), route("direct"))
-	// The ACK first, then the send's event: no latency, nothing left over.
-	m.routerEvent(router.Event{OutboxID: 3, State: router.Acked, Attempts: 1}, t0, route("direct"))
-	m.routerEvent(router.Event{OutboxID: 3, State: router.Sent, Attempts: 1}, t0, route("direct"))
-	m.routerEvent(router.Event{OutboxID: 4, State: router.Sent, Attempts: 1}, t0, route("none"))
-	m.routerEvent(router.Event{OutboxID: 4, State: router.Failed, Attempts: 9}, t0.Add(time.Hour), route("none"))
+	// Sent events record nothing: the first send is in the store.
+	m.routerEvent(router.Event{OutboxID: 1, State: router.Sent, Attempts: 1, Route: "relay", FirstSent: t0}, t0, now("relay"))
+	// Sent over the relay; the route now is direct: the label is relay.
+	m.routerEvent(router.Event{OutboxID: 1, State: router.Acked, Attempts: 3, Route: "relay", FirstSent: t0},
+		t0.Add(1500*time.Millisecond), now("direct"))
+	m.routerEvent(router.Event{OutboxID: 2, State: router.Acked, Attempts: 1, Route: "direct", FirstSent: t0},
+		t0.Add(250*time.Millisecond), now("none"))
+	// Route unknown: the route now. First send unknown: no latency.
+	m.routerEvent(router.Event{OutboxID: 3, State: router.Acked, Attempts: 1}, t0, now("direct"))
+	m.routerEvent(router.Event{OutboxID: 4, State: router.Failed, Attempts: 9, Route: "relay"}, t0.Add(time.Hour), now("none"))
+	m.routerEvent(router.Event{OutboxID: 5, State: router.Failed}, t0.Add(time.Hour), now("direct")) // never sent
 
 	s := r.Snapshot()
-	if s.Value("openaim_acks_total") != 3 || s.Value("openaim_acks_total", "route", "direct") != 2 {
+	if s.Value("openaim_acks_total") != 3 || s.Value("openaim_acks_total", "route", "direct") != 2 ||
+		s.Value("openaim_acks_total", "route", "relay") != 1 {
 		t.Fatalf("acks %+v", s.Family("openaim_acks_total"))
 	}
 	lat := s.SummaryOf("openaim_ack_latency_seconds")
@@ -175,13 +179,8 @@ func TestRouterEventMetrics(t *testing.T) {
 	if att.Count != 3 || att.Sum != 5 || att.Max != 3 || att.Buckets[0].Count != 2 {
 		t.Fatalf("attempts %+v", att)
 	}
-	if s.Value("openaim_delivery_failures_total", "route", "none") != 1 {
+	if s.Value("openaim_delivery_failures_total", "route", "relay") != 1 || s.Value("openaim_delivery_failures_total", "route", "none") != 1 {
 		t.Fatalf("failures %+v", s.Family("openaim_delivery_failures_total"))
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.firstSent) != 0 || len(m.ackedEarly) != 0 {
-		t.Fatalf("left over: %v %v", m.firstSent, m.ackedEarly)
 	}
 }
 

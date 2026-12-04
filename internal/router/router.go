@@ -167,6 +167,26 @@ type Event struct {
 	AckedMask uint16
 	FragCount int
 	Attempts  int
+	// Route is the route the message's latest send actually took,
+	// RouteDirect or RouteRelay, as the Transport reported it at send time
+	// (PathReporter); "" if unknown. It is kept in the store, so ACKs of
+	// messages sent before a restart carry it too.
+	Route string
+	// FirstSent is when the message's frames first went out (kept in the
+	// store); zero if unknown.
+	FirstSent time.Time
+}
+
+// Routes in Event.Route.
+const (
+	RouteDirect = store.RouteDirect
+	RouteRelay  = store.RouteRelay
+)
+
+// eventOf is the event for an outbox entry in state st.
+func eventOf(o *store.Outgoing, st DeliveryState, fragCount int) Event {
+	return Event{BuddyID: o.BuddyID, OutboxID: o.ID, MsgID: o.MsgID, State: st, AckedMask: o.AckedMask,
+		FragCount: fragCount, Attempts: o.Attempts, Route: o.SentRoute, FirstSent: o.FirstSent}
 }
 
 // Stats are cumulative counters.
@@ -650,11 +670,13 @@ func (r *Router) send(ctx context.Context, l *lease, route Route, m *store.Outgo
 	if len(frames) == 0 {
 		return false, nil
 	}
+	sentAt := r.clock.Now()
 	err = r.transportSend(ctx, l, route, frames)
 	if err != nil {
 		r.n.sendFailures.Add(1)
 		return false, err
 	}
+	path := r.pathOf(route)
 	r.n.sends.Add(1)
 	r.n.framesSent.Add(uint64(len(frames)))
 	if o.Attempts > 0 {
@@ -667,7 +689,7 @@ func (r *Router) send(ctx context.Context, l *lease, route Route, m *store.Outgo
 	// row is still queued, with the bitmap as it is now.
 	r.ackMu.Lock()
 	defer r.ackMu.Unlock()
-	if err := r.cfg.Store.RecordAttempt(ctx, m.ID, now); err != nil {
+	if err := r.cfg.Store.RecordSend(ctx, m.ID, now, sentAt, path); err != nil {
 		// The frames went out; without the record they'll be re-sent
 		// sooner than planned, which receivers tolerate.
 		if ctx.Err() == nil {
@@ -684,8 +706,7 @@ func (r *Router) send(ctx context.Context, l *lease, route Route, m *store.Outgo
 			return true, nil
 		}
 		if cur.State == store.Queued {
-			r.emit(Event{BuddyID: cur.BuddyID, OutboxID: cur.ID, MsgID: cur.MsgID, State: Sent,
-				AckedMask: cur.AckedMask, FragCount: cur.FragCount, Attempts: cur.Attempts})
+			r.emit(eventOf(&cur.Outgoing, Sent, cur.FragCount))
 		}
 	}
 	return true, nil
@@ -700,8 +721,21 @@ func (r *Router) fail(ctx context.Context, m *store.OutgoingMeta) {
 	}
 	r.n.failed.Add(1)
 	r.log.Info("router: gave up on a message", "buddy", m.BuddyID, "msg_id", m.MsgID, "attempts", m.Attempts)
-	r.emit(Event{BuddyID: m.BuddyID, OutboxID: m.ID, MsgID: m.MsgID, State: Failed,
-		AckedMask: m.AckedMask, FragCount: m.FragCount, Attempts: m.Attempts})
+	r.emit(eventOf(&m.Outgoing, Failed, m.FragCount))
+}
+
+// pathOf is the route frames sent along route just took, if the Transport
+// says (PathReporter): RouteDirect, RouteRelay or "".
+func (r *Router) pathOf(route Route) string {
+	pr, ok := r.cfg.Transport.(PathReporter)
+	if !ok {
+		return ""
+	}
+	switch p := pr.Path(route); p {
+	case RouteDirect, RouteRelay:
+		return p
+	}
+	return ""
 }
 
 func (r *Router) emit(e Event) {
