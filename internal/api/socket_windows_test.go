@@ -133,7 +133,13 @@ func TestPipeStalePlaceholder(t *testing.T) {
 
 func TestPipeSecurityDescriptor(t *testing.T) {
 	path, _ := listenT(t)
-	c := dialT(t, path)
+	checkPipeSD(t, dialT(t, path))
+}
+
+// checkPipeSD fails unless the pipe c is connected to is owned by the
+// current user, with a protected DACL whose one entry admits that user.
+func checkPipeSD(t *testing.T, c net.Conn) {
+	t.Helper()
 	h := windows.Handle(c.(interface{ Fd() uintptr }).Fd())
 	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)

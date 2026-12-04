@@ -527,25 +527,15 @@ func TestSecondDaemonRefused(t *testing.T) {
 func TestSocketPermissions(t *testing.T) {
 	dir, _ := initDir(t)
 	d, c := start(t, dir)
-	fi, err := os.Lstat(d.SocketPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %v, want a 0600 socket", fi.Mode())
-	}
 	if filepath.Dir(d.SocketPath()) != dir {
 		t.Fatalf("socket %s not in the data dir", d.SocketPath())
 	}
-	di, err := os.Stat(dir)
-	if err != nil || di.Mode().Perm() != 0o700 {
-		t.Fatalf("data dir mode %v %v", di.Mode(), err)
-	}
+	// What "owner-only" means is per platform: mode bits on Unix, security
+	// descriptors on Windows (perm_*_test.go).
+	checkPrivateSocket(t, d.SocketPath())
+	checkPrivateDir(t, dir)
 	for _, f := range []string{daemon.KeystoreFile, daemon.LockFile} {
-		fi, err := os.Stat(filepath.Join(dir, f))
-		if err != nil || fi.Mode().Perm() != 0o600 {
-			t.Fatalf("%s: mode %v %v", f, fi.Mode(), err)
-		}
+		checkPrivateFile(t, filepath.Join(dir, f))
 	}
 	if _, err := c.GetStatus(ctxT(t), &pb.GetStatusRequest{}); err != nil {
 		t.Fatal(err)
