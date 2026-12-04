@@ -32,7 +32,8 @@ bin/openaimd run --public      # a relay + DHT bootstrap node with a fixed peer 
 The keystore passphrase comes from `--passphrase-file`, `$OPENAIM_PASSPHRASE`, or a terminal prompt
 without echo; Ctrl-C at any passphrase prompt (here, `openaim backup export`, `openaim tui`) stops at once,
 with exit status 130. A keystore file sealed under weaker passphrase-hashing costs than this version's
-defaults is re-sealed under them at unlock ([spec/backup.md §3.2](spec/backup.md); `--no-keystore-upgrade` keeps it).
+defaults is re-sealed under them at unlock ([spec/backup.md §3.2](spec/backup.md); `--no-keystore-upgrade` keeps it,
+for `openaimd` and for the daemon `openaim tui` runs inside itself).
 No community bootstrap or relay nodes are operated yet: list one you run (`--public`) in both daemons'
 `network.json`. How the daemon wires the network is in [docs/network.md](docs/network.md).
 Regenerate the API stubs with `scripts/gen-apipb.sh` (needs `protoc-gen-go` and `protoc-gen-go-grpc`).
@@ -83,6 +84,7 @@ on a terminal with colors; with `NO_COLOR` or when piped it draws light blocks f
 ```bash
 bin/openaim tui               # buddy list + IM window, against a running openaimd
 bin/openaim tui --embedded    # no daemon running? run one inside the TUI while it is open
+                              #   (--no-keystore-upgrade: don't re-seal a keystore made under weaker KDF costs)
 ```
 
 The buddy list (left) shows your groups with who is on, then an Offline group; groups collapse with

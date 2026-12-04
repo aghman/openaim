@@ -21,7 +21,7 @@ import (
 const envPassphrase = "OPENAIM_PASSPHRASE"
 
 var cmdTUI = &command{
-	name: "tui", synopsis: "[--embedded] [--sounds=on|off|im-only]", summary: "open the full-screen buddy list and IM windows",
+	name: "tui", synopsis: "[--embedded] [--no-keystore-upgrade] [--sounds=on|off|im-only]", summary: "open the full-screen buddy list and IM windows",
 	help: `The terminal client (design §11.2): the buddy list on the left, the IM
 window on the right. Press F1 (or ? in the buddy list) for the keys.
 
@@ -30,7 +30,10 @@ restarts. If none is running, it offers to run one inside the TUI for as
 long as the TUI is open (other clients can use it meanwhile); --embedded
 does that without asking. The keystore passphrase then comes from
 --passphrase-file, else $OPENAIM_PASSPHRASE, else a prompt before the
-screen opens. NO_COLOR turns colors off.
+screen opens. Like openaimd, the embedded daemon re-seals a keystore file
+made under weaker passphrase-hashing costs than this version's defaults
+(spec/backup.md §3.2); --no-keystore-upgrade keeps it as it is. NO_COLOR
+turns colors off.
 
 --sounds rings the terminal bell: im-only (the default) for an IM that
 arrives outside the conversation you're typing in, on for buddies signing
@@ -40,6 +43,8 @@ the status bar.
 	setup: func(fs *flag.FlagSet) runFunc {
 		embedded := fs.Bool("embedded", false, "if openaimd isn't running, run it inside the TUI without asking")
 		passFile := fs.String("passphrase-file", "", "with an embedded daemon: read the keystore passphrase from this file")
+		noUpgrade := fs.Bool("no-keystore-upgrade", false, "with an embedded daemon: don't re-seal a keystore file made under "+
+			"weaker passphrase-hashing (Argon2id) costs than this version's defaults")
 		soundsFlag := fs.String("sounds", "im-only", "ring the terminal bell: on, off or im-only")
 		return func(ctx context.Context, cl *cli, args []string) error {
 			if err := nargs(args, 0, 0); err != nil {
@@ -52,12 +57,20 @@ the status bar.
 			if cl.g.json {
 				return usageErrorf("tui has no --json output")
 			}
-			return cl.tui(ctx, *embedded, *passFile, sounds)
+			return cl.tui(ctx, tuiOpts{embedded: *embedded, passFile: *passFile, noKeystoreUpgrade: *noUpgrade, sounds: sounds})
 		}
 	},
 }
 
-func (cl *cli) tui(ctx context.Context, embedded bool, passFile string, sounds tui.Sounds) error {
+type tuiOpts struct {
+	embedded bool
+	// passFile and noKeystoreUpgrade are for an embedded daemon.
+	passFile          string
+	noKeystoreUpgrade bool
+	sounds            tui.Sounds
+}
+
+func (cl *cli) tui(ctx context.Context, o tuiOpts) error {
 	if !cl.e.stdoutTTY || cl.e.readSecret == nil {
 		return errors.New("tui needs a terminal on stdin and stdout; for scripts use the other commands")
 	}
@@ -78,6 +91,7 @@ func (cl *cli) tui(ctx context.Context, embedded bool, passFile string, sounds t
 		if _, err := os.Stat(daemon.PathsFor(dir).Keystore); errors.Is(err, os.ErrNotExist) {
 			return cl.notRunning(fmt.Sprintf("no socket at %s", sock))
 		}
+		embedded := o.embedded
 		if !embedded {
 			embedded, err = cl.askYes(ctx, "openaimd is not running. Run it inside the TUI while it is open? [y/N] ")
 			if err != nil {
@@ -85,7 +99,7 @@ func (cl *cli) tui(ctx context.Context, embedded bool, passFile string, sounds t
 			}
 		}
 		if embedded {
-			d, err := cl.startEmbedded(ctx, dir, passFile)
+			d, err := cl.startEmbedded(ctx, dir, o.passFile, o.noKeystoreUpgrade)
 			if err != nil {
 				return err
 			}
@@ -94,7 +108,7 @@ func (cl *cli) tui(ctx context.Context, embedded bool, passFile string, sounds t
 		}
 	}
 	opt.Color = cl.e.getenv("NO_COLOR") == ""
-	opt.Sounds = sounds // stdout is a terminal (checked above); off a terminal there's no TUI
+	opt.Sounds = o.sounds // stdout is a terminal (checked above); off a terminal there's no TUI
 	return tui.Run(ctx, opt, cl.e.stdin, cl.e.stdout)
 }
 
@@ -151,8 +165,9 @@ func (cl *cli) askYes(ctx context.Context, q string) (bool, error) {
 }
 
 // startEmbedded unlocks the identity and serves the API from this process,
-// on the usual socket, before the TUI takes the screen.
-func (cl *cli) startEmbedded(ctx context.Context, dir, passFile string) (*api.Daemon, error) {
+// on the usual socket, before the TUI takes the screen. noKeystoreUpgrade
+// is openaimd's --no-keystore-upgrade.
+func (cl *cli) startEmbedded(ctx context.Context, dir, passFile string, noKeystoreUpgrade bool) (*api.Daemon, error) {
 	var pass []byte
 	var err error
 	switch {
@@ -171,7 +186,7 @@ func (cl *cli) startEmbedded(ctx context.Context, dir, passFile string) (*api.Da
 	}
 	fmt.Fprintln(cl.e.stderr, "Starting openaimd…")
 	d, err := api.Start(ctx, api.Config{
-		Config:     daemon.Config{DataDir: dir, Passphrase: pass},
+		Config:     daemon.Config{DataDir: dir, Passphrase: pass, NoKeystoreUpgrade: noKeystoreUpgrade},
 		SocketPath: cl.g.socket,
 	})
 	if err != nil {
