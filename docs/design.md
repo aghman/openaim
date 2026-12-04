@@ -473,7 +473,7 @@ The first message to someone who isn't yet a buddy uses a one-way handshake mode
 
 | Frame | Contents | Size | Who can read it |
 |-------|----------|------|-----------------|
-| `BEACON` | `presence_tag = HMAC(K_presence, "ptag" ‖ day)[:8]`, `msg_id`, encrypted {state, idle, `my_mesh_node`, timestamp} | ~45 B | All buddies, through the shared presence key. It's one frame no matter how many buddies you have, and outsiders can't link it to you. |
+| `BEACON` | `presence_tag = HMAC(K_presence, "beacon/tag" ‖ day)[:8]`, `msg_id`, encrypted {state, idle, away revision, `my_mesh_node`, timestamp} and a signature by the user's beacon key, padded to one length | 128 B | All buddies, through the shared presence key. It's one frame no matter how many buddies you have, and outsiders can't link it to you. Only the user can make one: buddies can read beacons but not forge them, because the signing key's public half goes only to buddies, in `BUDDY_ACCEPT` ([spec/wire.md §12](../spec/wire.md#12-beacon-frames)). |
 | `NEARBY` (opt-in) | identity key, display name, timestamp, signature | ~125 B | Everyone (deliberately public, signed) |
 | `GATEWAY_AD` | gateway key, capabilities, timestamp, signature | ~105 B | Everyone (infrastructure, signed) |
 
@@ -580,9 +580,12 @@ Every signature and key derivation uses a unique, versioned label. No two uses s
 | First contact | Noise `X`-style, X25519 + HKDF + ChaCha20-Poly1305 | `openaim/v1/first-contact` |
 | Rendezvous records | Ed25519 sign (per-buddy, per-day key seeded by `rdv`) + XChaCha20-Poly1305 (key `loc`) | `openaim/v1/rdv`, `openaim/v1/loc`, `openaim/v1/dht-rdv-key` ([spec/dht-records.md](../spec/dht-records.md)) |
 | Safety number | SHA-256 | `openaim/v1/safety-number` |
+| Presence beacons | ChaCha20-Poly1305 (presence key) + Ed25519 sign (beacon key, derived from the identity seed and the presence key, known only to buddies) | `openaim/v1/beacon/…` ([spec/wire.md §12](../spec/wire.md#12-beacon-frames)) |
 
 IM content and buddy requests are **deniable**: they're authenticated with shared keys, not signatures. Only deliberately
-public artifacts (handle claims, adverts, delegations, rotations) are signed.
+public artifacts (handle claims, adverts, delegations, rotations) are signed with the identity or recovery key. Presence
+beacons are signed too, so that one buddy can't forge them to another, but by a beacon key that nothing public links to the
+identity key, so they prove nothing to outsiders.
 
 ### 10.3 Known limitations (v1, stated honestly)
 

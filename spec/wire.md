@@ -4,12 +4,13 @@
 ([design.md §10.4](../docs/design.md#104-review-gate)). After that, this document is normative and changes only with a new wire version.
 
 The draft covers identity keys, the recovery phrase, pairwise keys, the `DATA` frame (sealing, fragmentation and receiving),
-inner-payload bodies and the `FIRST_CONTACT` frame (§11, numbered last so earlier section numbers stay stable). Beacons,
-adverts and rooms come later in M1 and M2. Where this document and design.md disagree, this document wins. §9 lists every
-place where it departs from design.md v0.3, with the reason.
+inner-payload bodies, the `FIRST_CONTACT` frame (§11) and the `BEACON` frame (§12). §11 and §12 are numbered last so earlier
+section numbers stay stable. Adverts and rooms come later in M1 and M2. Where this document and design.md disagree, this
+document wins. §9 lists every place where it departs from design.md v0.3, with the reason.
 
-Golden vectors are in [vectors/v1.json](vectors/v1.json). [vectors/verify_v1.py](vectors/verify_v1.py) recomputes the key
-schedule using only the Python standard library.
+Golden vectors are in [vectors/v1.json](vectors/v1.json) and, for beacons, [vectors/beacon_v1.json](vectors/beacon_v1.json).
+[vectors/verify_v1.py](vectors/verify_v1.py) and [vectors/verify_beacon_v1.py](vectors/verify_beacon_v1.py) recompute them
+using only the Python standard library.
 
 ## 1. Notation and primitives
 
@@ -42,6 +43,10 @@ Every derivation and signature has its own label. No two uses share one.
 | `openaim/v1/first-contact/siv` | first contact: synthetic-ID key | §11.2 |
 | `openaim/v1/first-contact/s`, `/payload`, `/tail` | first contact: AEAD keys `K_s`, `K_p`, `K_t` | §11.2 |
 | `openaim/v1/first-contact/dedup` | first contact: receiver-local dedup tag (never sent) | §11.5 |
+| `openaim/v1/beacon/tag` | presence tag | §12.3 |
+| `openaim/v1/beacon/siv`, `/msg` | beacon synthetic-ID key `K_bsiv`, per-beacon key `K_beacon` | §12.3 |
+| `openaim/v1/beacon/key` | beacon signing seed, from the identity seed and the presence key | §12.4 |
+| `openaim/v1/beacon/sig` | beacon signature: Ed25519 by the beacon key over `label ‖ ver_kind ‖ presence_tag ‖ block` | §12.4 |
 | `openaim/v1/rdv`, `loc`, `token` | `rdv`, `loc`: rendezvous signing seed and locator key, specified in [spec/dht-records.md](dht-records.md#rendezvous-derivation). `token`: reserved, specified later | dht-records.md |
 
 ## 3. Frames
@@ -53,7 +58,7 @@ The first byte of every frame is `ver_kind = version << 5 | kind`. In this draft
 | 1 | `DATA`: buddy or room message, mesh layout | specified (§5) |
 | 2 | `DATA_IP`: buddy or room message, IP-only layout | specified (§5) |
 | 3 | `FIRST_CONTACT`: request from a non-buddy, mesh layout | specified (§11) |
-| 4 | `BEACON` | reserved |
+| 4 | `BEACON`: presence to all buddies at once, mesh only | specified (§12) |
 | 5 | `NEARBY` | reserved |
 | 6 | `GATEWAY_AD` | reserved |
 | 7 | `FIRST_CONTACT_IP`: request from a non-buddy, IP-only layout | specified (§11) |
@@ -260,7 +265,7 @@ protobuf-go does with `Deterministic: true`.
 | 5 PROFILE | `Profile` | display name ≤ 64 B, text ≤ 1024 B |
 | 6 AWAY_MSG | `AwayMsg` | text ≤ 1024 B |
 | 7 TYPING | `Typing` | `state` is TYPING, PAUSED or IDLE |
-| 11 BUDDY_ACCEPT | `BuddyAccept` | presence key 32 B; recovery key empty or a valid identity key (§4.2); display name ≤ 64 B; `reach` and `caps` valid if present |
+| 11 BUDDY_ACCEPT | `BuddyAccept` | presence key 32 B; recovery key and beacon key (§12.4) each empty or a valid identity key (§4.2); display name ≤ 64 B; `reach` and `caps` valid if present |
 | 12 REACH | `Reach` | `expires_at` > `issued_at`; ≤ 4 IP hints, each with a 1–64 B peer ID and ≤ 8 addresses of 1–128 B; ≤ 4 gateway and ≤ 4 mailbox hints with 32 B keys and tokens |
 | 13 CAPS | `Caps` | `wire_version` ≥ 1; user agent ≤ 64 B |
 | 14 ROTATE | `Rotate` | a statement that meets §4.6 rules 1–3; signature 64 B. Rules 4–8, the signature included, are checked above this layer. |
@@ -276,7 +281,8 @@ protobuf-go does with `Deterministic: true`.
 the original tag would cost 8 more bytes per entry on mesh. So the sender matches an ACK to its own messages to that buddy by `msg_id`.
 
 **Typical sizes.** A presence update is 14 B and fits in one fragment along with everything else. A one-entry ACK is 14 B, and
-8 entries are 128 B. A REACH with one IP hint (an IPv4 and an IPv6 address) plus a mesh node is 96 B. A BUDDY_ACCEPT carrying that REACH is 177 B, two mesh fragments.
+8 entries are 128 B. A REACH with one IP hint (an IPv4 and an IPv6 address) plus a mesh node is 96 B. A BUDDY_ACCEPT carrying that REACH, a recovery key, CAPS and a beacon key is 211 B, two mesh fragments.
+The largest valid PRESENCE inner payload is 24 B, which fits a beacon (§12.2).
 
 ## 7. Receiving
 
@@ -343,6 +349,17 @@ Each of these was decided while writing this spec and implementing `internal/fra
 15. **The accept handshake is specified** (§11.6). Design §5.4 says accepting sends the presence key and reachability but not how the
     requester's presence key gets back, or what crossed requests do. Here the requester answers a `BUDDY_ACCEPT` once with its own,
     and crossed requests count as mutual acceptance. These are the only messages sent without a user action, and only to keys the user added.
+16. **Beacons are signed** (§12.4). Design §8.6 protects a beacon with the shared presence key alone, so any buddy could forge
+    one from the user to the user's other buddies, including a false `my_mesh_node`, which design §7.1 uses as a routing hint.
+    Here every beacon also carries an Ed25519 signature by a **beacon key**, derived from the identity seed and the presence key
+    and sent to buddies only in `BUDDY_ACCEPT` (new field `beacon_key`). Design §10.2 signs only public artifacts, with the
+    identity key. The beacon key is neither the identity key nor published, so a beacon proves nothing to outsiders.
+    (design.md §8.6 and §10.2 updated.)
+17. **Beacons are 128 B, all the same length** (§12.1), not ~45 B. The signature costs 64 B, and one fixed length keeps the
+    presence state from showing in the frame size.
+18. **Beacon contents.** The plaintext is a §6 inner payload with a `PRESENCE` body, so it also carries `away_rev`, which design
+    §8.6's list {state, idle, `my_mesh_node`, timestamp} leaves out. The labels are `openaim/v1/beacon/…`, where design §8.6
+    wrote the shorthand `"ptag"`.
 
 ## 10. Open questions
 
@@ -367,6 +384,19 @@ Each of these was decided while writing this spec and implementing `internal/fra
   - **Recovery key on mesh.** A one-fragment mesh request has no room for the sender's recovery key (34 B). How a requester who
     omitted it delivers it after acceptance isn't specified yet.
   - **Two mesh fragments** is a first guess at the balance between greeting length and the trial-decryption cost every listener pays.
+- **Beacons** (§12.7 lists what they do and don't provide):
+  - **The forgery fix.** Beacons are signed by a beacon key that only buddies know (§12.4). The review should confirm that this
+    stops forgery by buddies and keeps beacons deniable toward outsiders, and say whether the transferability it adds among buddies
+    is acceptable. The alternative is MAC-only beacons with `my_mesh_node` taken only from pairwise messages, which leaves the
+    state forgeable.
+  - **The beacon seed is derived from the identity seed** (§12.4), so the sender stores nothing new. That uses the identity seed
+    as an HKDF input as well as an Ed25519 seed. A random seed stored with the presence key would avoid this, at the cost of one
+    more secret to keep and back up.
+  - **128 bytes** leaves 6 B for new `Presence` fields. M0's airtime measurements may argue for less padding.
+  - **A tag that lasts a day** lets an observer link a user's beacons within that day (§12.7). A per-beacon tag would cost every
+    receiver a trial decryption per buddy.
+  - **Persisting `newest`** (§12.6 step 6) costs one write per accepted beacon. Without it, a restarted receiver can be shown the
+    last two days' beacons again, each once, oldest first.
 - **Everything here goes to the external crypto review** (design.md §10.4, Q11).
 
 ## 11. `FIRST_CONTACT` frames
@@ -544,7 +574,8 @@ The inner payload has the §6 format.
 `TestFirstContactBudgets` in `internal/body` checks these.
 
 **The accept handshake.** A request is answered only by the user, never automatically. Accepting sends one `BUDDY_ACCEPT` in a
-`DATA` frame under the new pairwise keys (§4.3). It carries the accepter's presence key, recovery key, REACH and CAPS. Two exchanges
+`DATA` frame under the new pairwise keys (§4.3). It carries the accepter's presence key with its beacon key (§12.4), recovery key,
+REACH and CAPS. Two exchanges
 happen without a further user action. Both apply only to a key the user chose to add, so neither answers a stranger:
 
 1. **The requester replies once.** When a `pending_out` buddy's `BUDDY_ACCEPT` arrives, the requester stores it, marks the buddy
@@ -552,8 +583,9 @@ happen without a further user action. Both apply only to a key the user chose to
    `BUDDY_REQUEST` doesn't carry. It also delivers a recovery key the requester left out of a mesh request to save bytes.
    A `BUDDY_ACCEPT` from an already-accepted buddy updates their presence key and REACH, and isn't answered again.
    This is how a rotated presence key travels: a user who removes or blocks an accepted buddy makes a new presence
-   key and sends a fresh `BUDDY_ACCEPT` (ack requested) to every remaining accepted buddy (design §5.4). A receiver
-   whose held key changes keeps the previous one for one hour, to decrypt beacons only.
+   key and sends a fresh `BUDDY_ACCEPT` (ack requested) to every remaining accepted buddy (design §5.4). The beacon key
+   changes with the presence key and travels in the same `BUDDY_ACCEPT`. A receiver whose held key changes keeps the
+   previous one, paired with the beacon key that came with it, for one hour, to open beacons only (§12.6).
 2. **Crossed requests are mutual acceptance.** If a `BUDDY_REQUEST` arrives from a key the user has already requested
    (`pending_out`), or the user adds a key whose request is waiting (`pending_in`), both sides have asked. The buddy becomes accepted
    and `BUDDY_ACCEPT` is sent.
@@ -596,3 +628,219 @@ are unknown to the keyring and are dropped (§7 step 2).
   to `S`: a forgery would succeed with probability 2^-64 per attempt.
 - **Protection against flooding.** Anyone with fresh keys can make valid frames, which cost every listener an X25519 and can churn the
   16-entry reassembly table. Rate limits and proof-of-work (§11.5) are what bound this.
+
+## 12. `BEACON` frames
+
+A beacon tells all of a user's buddies their presence at once (design §6.2, §8.6): online, away or signing off, how long
+they've been idle, whether their away message changed, and their radio's Meshtastic node number. It is one small frame,
+broadcast on mesh, encrypted under the user's **presence key** `K_presence`: 32 random bytes that the user shares with every
+accepted buddy through `BUDDY_ACCEPT` (§11.6).
+
+- **When.** On startup, on a state change and every ~30 minutes with jitter, within the airtime budget (design §6.2).
+- **Mesh only.** A beacon is never acknowledged, retried, or carried over IP, gateways or mailboxes. Over the pairwise channel,
+  presence travels as a `PRESENCE` message in a `DATA` frame instead.
+
+In this section `A` is the sender and `B` one of A's buddies.
+
+### 12.1 Frame format
+
+```
+frame     = ver_kind (1) | presence_tag (8) | msg_id (8) | ciphertext (95) | tag (16)      // always 128 bytes
+header    = ver_kind ‖ presence_tag ‖ msg_id                                           // 17 bytes, the associated data
+plaintext = block (31) ‖ sig (64)
+block     = inner_len (1) ‖ inner (inner_len) ‖ zero bytes (30 − inner_len)
+```
+
+- **No `frag` byte.** A beacon is always one frame.
+- **One length.** Every beacon is exactly 128 bytes. `inner_len` and the padding are inside the ciphertext.
+
+**Why 128 bytes.**
+
+- **The length hides the state.** A `PRESENCE` body is 2 to 17 bytes, depending on whether the user is idle, has set an away
+  message and has a node number. Without padding, an observer who can't decrypt a beacon could still tell "online" from "away,
+  idle 3 hours". With one length, they can't.
+- **Where the bytes go.** The header and the AEAD tag take 33 B, and the signature (§12.4) 64 B. That leaves 31 B for the length
+  byte and the inner payload.
+- **Room for today's payload and a little more.** The largest valid `PRESENCE` inner payload is 24 B: the 7-byte inner header
+  and a 17-byte body with every field at its limit. The block holds 30 B, so 6 B are left for fields added before the freeze.
+- **Inside the 200 B canonical frame with room to spare.** The 72 B of headroom keeps beacons deliverable even if M0 measures a
+  lower route limit. A beacon costs about two-thirds of a full frame's airtime, so two an hour use about 8% of an EU868 1%
+  duty-cycle budget (design §6.2: ~16 full frames an hour).
+- **Why not pad to 200 B.** The kind byte already says the frame is a beacon, so matching `DATA`'s length would hide nothing
+  more, and beacons are the most frequent broadcast frame.
+
+### 12.2 Inner payload
+
+The inner payload has the §6 format:
+
+- **`content_type`** is 3, `PRESENCE`. The body is a `Presence` protobuf with the §6.1 limits: `state`, `idle_minutes`,
+  `away_rev` and `my_mesh_node`. It's the same body a `PRESENCE` message carries in a `DATA` frame.
+- **`flags`:** only clock-unsynced may be set. Beacons aren't compressed or acknowledged.
+- **`timestamp`** is the time of sealing (§6). It orders A's beacons (§12.6 step 6), so a sender keeps it strictly increasing:
+  if its clock hasn't passed the previous beacon's timestamp, it uses that plus one.
+- **`seq`** is 0, so the inner header is 7 bytes.
+- **Length:** at most 30 bytes.
+
+### 12.3 Key schedule
+
+```
+day          = floor(timestamp / 86400)                          // the §5.2 day of the inner timestamp
+presence_tag = HMAC(K_presence, "openaim/v1/beacon/tag" ‖ day_be32)[:8]
+K_bsiv       = Expand(K_presence, "openaim/v1/beacon/siv")
+msg_id       = HMAC(K_bsiv, plaintext)[:8]                       // plaintext = block ‖ sig, §12.1
+K_beacon     = Expand(K_presence, "openaim/v1/beacon/msg" ‖ presence_tag ‖ msg_id)
+nonce        = 0x00000000 00000000 00000000                      // 12 bytes
+frame        = header ‖ ChaCha20-Poly1305-Seal(K_beacon, nonce, plaintext, ad = header)
+```
+
+- **`day`** is the day of §5.2 and [dht-records.md](dht-records.md#rendezvous-derivation): whole UTC days since 2025-01-01.
+  `timestamp` counts seconds from the same epoch, so dividing it by 86400 gives the day of the moment it names.
+- **The tag is for the timestamp's day**, not the day the frame happens to be sent. For an honest sender they're the same. It
+  makes `presence_tag` a function of `K_presence` and the plaintext, which §12.5 relies on, and receivers check it (§12.6 step 4).
+- **`K_presence` is used directly** as an HMAC key and an HKDF PRK, as `K_dir` is, because it's already uniform (§9 item 4).
+
+### 12.4 The beacon key: why beacons are signed
+
+**The problem.** All of A's buddies hold `K_presence`. If the AEAD were the only protection, any buddy M could seal a beacon
+"from A" that A's other buddies would accept, carrying:
+
+- **a false `my_mesh_node`**, which design §7.1 uses as a routing hint. B would send A's mesh DMs to M's radio. M can't read
+  them but can drop them, and since the firmware's DM ack comes from the destination radio, B would count them as delivered.
+- **a false state**, such as "online" for a user who is away.
+- **a timestamp up to 10 minutes ahead**, which would lock A's real beacons out at B until then (§12.6 step 6).
+
+**The fix.** Every beacon carries an Ed25519 signature that only A can make, by A's **beacon key**:
+
+```
+beacon_seed = HKDF(ikm = A's identity seed, salt = K_presence, info = "openaim/v1/beacon/key")
+beacon_key  = the RFC 8032 public key of beacon_seed                             // 32 bytes
+sig         = Ed25519-Sign(beacon_seed, "openaim/v1/beacon/sig" ‖ ver_kind ‖ presence_tag ‖ block)
+```
+
+- **Distribution.** `beacon_key` travels in `BUDDY_ACCEPT` (field `beacon_key`, §6.1) next to the presence key it belongs to,
+  over the pairwise channel. B stores the two as a pair. The beacon key is never published or sent in the clear.
+- **Rotation.** The beacon key is a function of the presence key, so it rotates with it, and a new presence key comes with its
+  beacon key in the same `BUDDY_ACCEPT`. B keeps the previous pair for one hour (§11.6).
+- **Nothing new to store.** A re-derives `beacon_seed` from its identity seed and current presence key whenever it needs it.
+- **What's signed.** The label, `ver_kind`, `presence_tag` and the whole block, padding included. `presence_tag` is a MAC under
+  `K_presence`, so the signature is bound to A's presence key and to the day: M can't re-encrypt A's signed block under another
+  presence key (her own, say, after claiming A's beacon key as hers) or for another day. `msg_id` is left out because it's
+  computed over the signature.
+- **Verification** follows §4.6 rule 5: `S < ℓ` and the cofactorless equation, so each signature has one accepted encoding.
+- **Inside the ciphertext.** Only holders of `K_presence` see the signature.
+
+**Deniability.** Design §10.2 signs only public artifacts, so that messages stay deniable. A beacon signature keeps that:
+
+- **It isn't by the identity key**, and nothing public links the two keys. `beacon_key` is a one-way function of the identity
+  *seed*, and the only statements that it is A's are `BUDDY_ACCEPT` messages, which are deniable: each receiver could have made
+  the one it holds. So a beacon shown to an outsider proves nothing about who made it.
+- **Among A's buddies it is transferable.** A buddy who records a beacon can convince another buddy, who got `beacon_key` from A
+  directly, that A sent it. Both may read A's beacons anyway, so what that adds is only when and where it was heard.
+
+**Alternatives considered.**
+
+- **Sign with the identity key.** Simpler, but every beacon would become proof, to anyone, that A was online at a given time on
+  a given radio. That's location metadata, and design §10.2 rules it out.
+- **Accept `my_mesh_node` only from pairwise messages** (`REACH`, `CAPS`). No extra bytes, but any buddy could still forge A's
+  state and timestamp, and beacons couldn't carry the routing hint at all.
+- **One MAC per buddy.** Unforgeable and deniable, but 8 B or more per buddy in one frame caps the buddy list and shows its size.
+
+The cost is 64 bytes per beacon and one Ed25519 verification per beacon that passes the AEAD.
+
+### 12.5 Sealing
+
+1. **Check the inner payload** against §12.2.
+2. **Sign.** Compute `day`, `presence_tag` and `beacon_seed`, build `block`, and sign it (§12.4). `plaintext = block ‖ sig`.
+3. **Encrypt.** Compute `msg_id` and `K_beacon`, and build the frame (§12.3).
+
+Sealing is deterministic: Ed25519 signatures are, so the same identity, presence key and inner payload always give the same
+frame. Beacons aren't persisted. A lost beacon is replaced by the next one, which has a new timestamp.
+
+**Why the derivation is safe.**
+
+- **Unique keys and nonces.** `K_beacon` is used with one nonce, and a `(K_beacon, nonce)` pair recurs only for the same
+  `(K_presence, presence_tag, msg_id)`. Except for a 64-bit `msg_id` collision, that means the same plaintext. The header is
+  `ver_kind ‖ presence_tag ‖ msg_id`, so it's the same too. As in §5.6, a key and nonce never cover two different inputs, and
+  sealing the same beacon twice gives identical bytes.
+- **The `presence_tag` binding is redundant**, since the plaintext's timestamp fixes the day. It's kept, as in §5.4, so that
+  safety doesn't depend on that rule.
+- **The header is bound twice:** `presence_tag` and `msg_id` are in `K_beacon`, and the whole header is associated data.
+- **Tests.** `TestBeaconSealOnce` in `internal/frame` checks the key-and-nonce property by brute force, and checks that it fails
+  for a `K_beacon` without `msg_id`. `TestBeaconHeaderBinding` checks that either header binding alone rejects an edited
+  `msg_id` and that a mutant with neither accepts it. `TestBeaconSignatureBindsTag` checks that a re-encrypted signed block is
+  refused, and would be accepted if the signature didn't cover `presence_tag`.
+
+### 12.6 Receiving
+
+**The tag table.** B keeps, for each accepted buddy and each presence key it holds for them, the tags for days `d − 1`, `d` and
+`d + 1`, where `d` is B's own day:
+
+- The keys are the current one and, during its one-hour overlap, the previous one (§11.6), each paired with its beacon key.
+  That's 3 to 6 entries per buddy.
+- The days either side absorb clock skew between A and B and beacons sent near midnight.
+- B rebuilds the table when `d` changes or a buddy's keys change.
+- A buddy whose `BUDDY_ACCEPT` had no `beacon_key` has no entries, so none of their beacons are accepted.
+
+Receivers check things in this order. **Nothing touches state before step 5 has passed.**
+
+1. **Header** (no crypto): version 1, kind `BEACON`, exactly 128 bytes.
+2. **Tag lookup:** `presence_tag` must be in the table. Usually one entry matches. If several do (a collision, or two buddies who
+   sent the same keys), try each.
+3. **Authenticate**, for each matching entry:
+   1. Derive `K_beacon` and open the frame.
+   2. Check `inner_len ≤ 30` and that the padding is all zero.
+   3. Verify `sig` under the entry's beacon key (§12.4).
+   - Every failure here is the same "authentication failed", and the entry is skipped.
+4. **Inner payload:** parse it (§6) and apply §12.2: content type `PRESENCE`, `seq` 0, no flag but clock-unsynced. The day of
+   its timestamp must be the entry's day.
+5. **Window:** reject a timestamp more than 14 days old or more than 10 minutes ahead, as in §7 step 4. The tag table already
+   limits the age to about two days.
+6. **Newest:** B keeps, per buddy, the timestamp of the newest beacon it accepted from them.
+   - A beacon whose timestamp isn't greater is dropped. Otherwise B records the new timestamp, in one atomic step with the check.
+   - This is the replay and dedup rule. A duplicate or a replay has a timestamp B already accepted, so beacons need no dedup
+     store and no `msg_id` table.
+   - B persists `newest`. It's one integer per buddy, kept across key rotations.
+7. **Deliver** to the presence layer, which validates the `Presence` body (§6.1), then updates A's presence and A's mesh hint
+   (design §7.1).
+
+**Every match is credited.** A beacon goes to every buddy whose entry passes steps 3–6, not just the first. Otherwise a buddy M
+who sent B copies of A's keys could take A's beacons for herself and hide A's presence from B.
+
+**Cost.** A frame with an unknown tag costs one table lookup. A matching one costs, per matching entry, one HKDF, one AEAD and,
+if that opens, one Ed25519 verification. Only A's buddies can make frames that pass the AEAD, so only they can make B verify
+signatures.
+
+`internal/frame` implements this as `BeaconSender` (sealing), `BeaconTable` (the tag table, built from each buddy's key pairs)
+and `BeaconReceiver` (steps 1–6, with `newest` behind the `BeaconNewest` interface). The vectors are in
+[vectors/beacon_v1.json](vectors/beacon_v1.json), and [vectors/verify_beacon_v1.py](vectors/verify_beacon_v1.py) recomputes every
+byte of them, signatures and ciphertexts included, and checks that tampering and a buddy's forgeries fail.
+
+### 12.7 Properties and limitations
+
+**What a beacon provides:**
+
+- **Confidentiality** from everyone without `K_presence`: the state, idle time, away revision and node number are encrypted.
+- **Authenticity against buddies.** Only A can make a beacon that B accepts. A buddy who holds `K_presence` can read A's beacons
+  but not forge them (§12.4).
+- **Length hiding.** Every beacon is 128 bytes.
+- **Freshness.** B accepts strictly increasing timestamps from each buddy, so a replay changes nothing.
+- **Revocation.** After A removes M, A rotates `K_presence` (§11.6) and seals with the new key only, so M can't read A's later
+  beacons.
+- **No identity in the clear.** No frame carries A's identity key, beacon key or presence key, and `presence_tag` looks random to
+  anyone without `K_presence`.
+- **Deniability toward outsiders** (§12.4).
+
+**What it doesn't provide:**
+
+- **Unlinkability within a day.** All of A's beacons on one UTC day share a `presence_tag`, so an observer can link them and see
+  how often A beacons. The tag changes daily, but Meshtastic's cleartext `from` node number links beacons from one radio across
+  days anyway (design §8.6).
+- **Hiding when the state changes.** A state change sends a beacon at once, so the timing of beacons can show that A's state
+  changed, though not to what. Jitter on the periodic beacons only partly blurs this.
+- **Deniability among buddies** (§12.4).
+- **Freshness after lost state.** A receiver that loses `newest` can be shown the last two days' beacons again, each once, oldest
+  first (§10). A's next beacon replaces whatever state that sets.
+- **Delivery.** Beacons are broadcast without acks, and relays in some rebroadcast modes drop them (design §6.2). A lost beacon
+  is replaced by the next one.
+- **Prompt delivery.** Meshtastic's store-and-forward can deliver a beacon hours late. B accepts it if nothing newer arrived, so
+  the presence layer should weigh a beacon's state by its timestamp.
