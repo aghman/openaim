@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 PROTO_DIR=third_party/meshtastic-protobufs
 OUT_PKG=github.com/aghman/openaim/internal/meshpb
-FILES=(mesh channel config module_config telemetry portnums xmodem device_ui atak field_metadata)
+FILES=(mesh channel config module_config telemetry portnums xmodem device_ui atak field_metadata admin connection_status)
 
 mopts=()
 for f in "${FILES[@]}"; do
