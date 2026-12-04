@@ -311,7 +311,7 @@ func (s *netState) accepted(b store.Buddy, r *pb.Reach) {
 	s.rt.Kick(b.ID)
 	// They are about to look us up: our record for them shouldn't wait
 	// for the publisher's spread.
-	s.pub.Hurry(b.Key)
+	s.hurry(b.Key)
 	s.wakeLookups()
 }
 
@@ -376,7 +376,7 @@ func (s *netState) queued(id int64) {
 	s.rt.Kick(id)
 	if !s.liveRoute(id) {
 		if k, err := s.keyOf(s.ctx, id); err == nil {
-			s.pub.Hurry(k)
+			s.hurry(k)
 		}
 		s.lookupSoon(id)
 	}

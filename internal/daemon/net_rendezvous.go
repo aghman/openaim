@@ -123,7 +123,7 @@ func (s *netState) lookup(ctx context.Context, id int64, k identity.PublicKey) (
 	}
 	if !s.liveRoute(id) {
 		// We're trying to reach them, so they may well be looking for us.
-		s.pub.Hurry(k)
+		s.hurry(k)
 	}
 	lctx, cancel := context.WithTimeout(ctx, s.o.LookupTimeout)
 	f, err := rendezvous.Lookup(lctx, countingDHT{getter: s.dht, m: s.met}, p.Recv, s.n.now())

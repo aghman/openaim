@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/connmgr"
@@ -196,6 +197,19 @@ type netState struct {
 	routeKick  chan struct{}
 	// upSince is when each session that is up came up (sessionEventLoop).
 	upSince map[lpeer.ID]time.Time
+
+	// onHurry, if set, sees every hurry before the publisher does (tests).
+	onHurry atomic.Pointer[func(identity.PublicKey)]
+}
+
+// hurry puts our rendezvous records for buddy k out without the
+// publisher's spread (rendezvous.Publisher.Hurry): they are about to look
+// us up, or we them.
+func (s *netState) hurry(k identity.PublicKey) {
+	if h := s.onHurry.Load(); h != nil {
+		(*h)(k)
+	}
+	s.pub.Hurry(k)
 }
 
 type lookupState struct {

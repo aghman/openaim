@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aghman/openaim/internal/daemon/nettest"
 	"github.com/aghman/openaim/internal/identity"
+	"github.com/aghman/openaim/internal/store"
 )
 
 // routeOf matches the buddy_changed published when buddy k's route became r.
@@ -64,5 +67,67 @@ func TestNetworkRouteEvents(t *testing.T) {
 	}
 	if rs[0] == RouteNone {
 		t.Errorf("first route event is none: %v", rs)
+	}
+}
+
+// hurryLog records the buddies netState.hurry is called for.
+type hurryLog struct {
+	mu   sync.Mutex
+	keys []identity.PublicKey
+}
+
+func watchHurry(s *netState) *hurryLog {
+	l := &hurryLog{}
+	f := func(k identity.PublicKey) {
+		l.mu.Lock()
+		l.keys = append(l.keys, k)
+		l.mu.Unlock()
+	}
+	s.onHurry.Store(&f)
+	return l
+}
+
+func (l *hurryLog) take() []identity.PublicKey {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ks := l.keys
+	l.keys = nil
+	return ks
+}
+
+// TestQueuedHurries: an IM queued for a buddy with no live route hurries
+// our rendezvous records for them (their lookup of us shouldn't wait for
+// the publisher's spread) before SendIM returns; one for a buddy with a
+// live session doesn't.
+func TestQueuedHurries(t *testing.T) {
+	r := nettest.StartRelay(t, nil)
+	a, b := newNetDaemon(t, "alice", r), newNetDaemon(t, "bob", r)
+
+	// A buddy with no route, put straight in the store: the network never
+	// tracked them, so no lookup runs for them and only queuing hurries.
+	ghost := peer(t, 7).Public()
+	if _, err := a.store.AddBuddy(ctx, store.Buddy{Key: ghost, Petname: "ghost", State: store.Accepted}); err != nil {
+		t.Fatal(err)
+	}
+	hl := watchHurry(a.net)
+	if _, err := a.SendIM(ctx, "ghost", "anyone there?"); err != nil {
+		t.Fatal(err)
+	}
+	if ks := hl.take(); !slices.Contains(ks, ghost) {
+		t.Fatalf("queuing for a buddy without a route hurried %v, want %s", ks, ghost.KeyID())
+	}
+
+	// A buddy with a live session: nothing to hurry.
+	befriend(t, a, b)
+	bk := b.Identity()
+	waitUntil(t, "a live route to b", func() bool { return a.net.liveRoute(mustBuddy(t, a.Node, bk).ID) })
+	hl.take()
+	m, err := a.SendIM(ctx, b.name, "hi b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.waitEvent(0, "the IM acked", updateOf(m, DeliveryAcked))
+	if ks := hl.take(); slices.Contains(ks, bk) {
+		t.Fatalf("queuing for a buddy with a live route hurried them: %v", ks)
 	}
 }

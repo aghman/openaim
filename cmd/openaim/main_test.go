@@ -1004,6 +1004,15 @@ func TestFormatNetworkEvents(t *testing.T) {
 		{&pb.Event{Time: at, Kind: &pb.Event_BuddyPresence{BuddyPresence: &pb.BuddyPresence{
 			Buddy: &pb.Buddy{IdentityKey: "kbob", Petname: "Bob", Presence: &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_AWAY,
 				AwayMessage: "brb %n \x1b[2J"}}}}}, `Bob is away: "brb Alice ` + "�" + `[2J"`},
+		// buddy_changed shows the route.
+		{&pb.Event{Time: at, Kind: &pb.Event_BuddyChanged{BuddyChanged: &pb.Buddy{IdentityKey: "kbob", Petname: "Bob", KeyId: "~kbob",
+			State: pb.BuddyState_BUDDY_STATE_ACCEPTED, Route: pb.Route_ROUTE_IP_RELAY}}}, "unverified, route relay"},
+		{&pb.Event{Time: at, Kind: &pb.Event_BuddyChanged{BuddyChanged: &pb.Buddy{IdentityKey: "kbob", Petname: "Bob", KeyId: "~kbob",
+			State: pb.BuddyState_BUDDY_STATE_ACCEPTED, Route: pb.Route_ROUTE_IP_DIRECT, Verified: true}}}, "verified, route direct"},
+		{&pb.Event{Time: at, Kind: &pb.Event_BuddyChanged{BuddyChanged: &pb.Buddy{IdentityKey: "kbob", Petname: "Bob", KeyId: "~kbob",
+			State: pb.BuddyState_BUDDY_STATE_ACCEPTED, Route: pb.Route_ROUTE_NONE}}}, "unverified, no route"},
+		{&pb.Event{Time: at, Kind: &pb.Event_BuddyChanged{BuddyChanged: &pb.Buddy{IdentityKey: "kbob", Petname: "Bob", KeyId: "~kbob",
+			State: pb.BuddyState_BUDDY_STATE_ACCEPTED}}}, "accepted), unverified"},
 		// Our own away message is shown as we wrote it.
 		{&pb.Event{Time: at, Kind: &pb.Event_PresenceChanged{PresenceChanged: &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_AWAY,
 			AwayMessage: "brb %n"}}}, `presence: away: "brb %n"`},

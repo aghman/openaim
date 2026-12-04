@@ -226,7 +226,15 @@ func formatEvent(s style, ev *pb.Event, names map[string]string, me string) stri
 		if k.BuddyChanged.GetVerified() {
 			v = "verified"
 		}
-		return at + "buddy changed: " + buddy(k.BuddyChanged) + ", " + v
+		line := at + "buddy changed: " + buddy(k.BuddyChanged) + ", " + v
+		switch r := k.BuddyChanged.GetRoute(); r {
+		case pb.Route_ROUTE_UNSPECIFIED: // an older daemon
+		case pb.Route_ROUTE_NONE:
+			line += ", no route"
+		default:
+			line += ", route " + routeName(r)
+		}
+		return line
 	case *pb.Event_BuddyHandleWarning:
 		b := k.BuddyHandleWarning
 		names[b.GetIdentityKey()] = buddyName(b)

@@ -45,6 +45,20 @@ func exitOf(t *testing.T, done chan int) int {
 	return -1
 }
 
+// watch --json carries buddy_changed's route as the Buddy's route field.
+func TestWatchJSONBuddyChangedRoute(t *testing.T) {
+	t.Parallel()
+	ev := &pb.Event{Kind: &pb.Event_BuddyChanged{BuddyChanged: &pb.Buddy{IdentityKey: "kbob", Route: pb.Route_ROUTE_IP_RELAY}}}
+	b, err := marshalJSON(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := jsonObj(t, string(b))
+	if bc, _ := m["buddy_changed"].(map[string]any); bc["route"] != "ROUTE_IP_RELAY" {
+		t.Fatalf("buddy_changed JSON %s", b)
+	}
+}
+
 func TestWatchUntil(t *testing.T) {
 	t.Parallel()
 	x := newH(t)
