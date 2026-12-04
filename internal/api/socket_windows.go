@@ -16,6 +16,8 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+
+	"github.com/aghman/openaim/internal/privfile"
 )
 
 // On Windows the API is served on a named pipe, not an AF_UNIX socket. Go's
@@ -119,8 +121,11 @@ func listen(path string) (net.Listener, error) {
 	return &pipeListener{Listener: l, placeholder: path}, nil
 }
 
+// writePlaceholder creates the file at the socket path, naming the pipe.
+// Like the pipe, it admits only us (internal/privfile), wherever --socket
+// puts it.
 func writePlaceholder(path, name string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := privfile.Create(path)
 	if err != nil {
 		return err
 	}

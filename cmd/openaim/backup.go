@@ -7,11 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	pb "github.com/aghman/openaim/internal/apipb"
+	"github.com/aghman/openaim/internal/privfile"
 )
 
 var cmdBackup = &command{
@@ -200,46 +202,16 @@ func (cl *cli) backupPassphrase(file string) ([]byte, error) {
 	return p, nil
 }
 
-// writePrivateFile writes data to path, readable only by us (see
-// createPrivateTemp), atomically: a temporary file in the same directory is
-// synced and then moved into place, keeping its permissions.
-// Without force it never replaces an existing file, even one created while
-// we were writing.
+// writePrivateFile writes data to path atomically, readable only by us
+// (internal/privfile). Without force it never replaces an existing file,
+// even one created while we were writing.
 func writePrivateFile(path string, data []byte, force bool) error {
-	dir := filepath.Dir(path)
-	f, err := createPrivateTemp(dir, "."+filepath.Base(path)+".tmp*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp) // no-op after a rename; drops the extra link otherwise
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
 	if force {
-		err = os.Rename(tmp, path)
-	} else if err = os.Link(tmp, path); err != nil {
-		if _, serr := os.Lstat(path); serr == nil {
-			return fmt.Errorf("%s exists; use --force to overwrite it", path)
-		}
-		// No hard links here (some filesystems): the existence check above
-		// will have to do.
-		err = os.Rename(tmp, path)
+		return privfile.WriteReplace(path, data)
 	}
-	if err != nil {
-		return err
+	err := privfile.WriteNew(path, data)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s exists; use --force to overwrite it", path)
 	}
-	if d, err := os.Open(dir); err == nil {
-		d.Sync() // best effort: make the new name durable
-		d.Close()
-	}
-	return nil
+	return err
 }

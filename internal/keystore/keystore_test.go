@@ -6,11 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
 	"github.com/aghman/openaim/internal/identity"
+	"github.com/aghman/openaim/internal/privfile/privfiletest"
 	"github.com/aghman/openaim/internal/store"
 )
 
@@ -165,15 +165,13 @@ func TestFileKeystore(t *testing.T) {
 	if got, err := ks.Load(); err != nil || !bytes.Equal(got, seed) {
 		t.Fatalf("load: %v", err)
 	}
-	if runtime.GOOS != "windows" {
-		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-			t.Fatalf("keystore file mode %v, want 0600", fi.Mode().Perm())
-		}
-	}
-	// Replacing the key leaves no temp files behind.
+	privfiletest.Check(t, path)
+	// Replacing the key leaves no temp files behind, and the new file is
+	// as private.
 	if err := ks.Save(id(t, 6).Seed()); err != nil {
 		t.Fatal(err)
 	}
+	privfiletest.Check(t, path)
 	if ents, _ := os.ReadDir(filepath.Dir(path)); len(ents) != 1 {
 		t.Fatalf("%d files in the keystore dir, want 1", len(ents))
 	}
@@ -236,6 +234,7 @@ func TestFileKeystoreUpgrade(t *testing.T) {
 	if ents, _ := os.ReadDir(filepath.Dir(path)); len(ents) != 1 {
 		t.Fatalf("%d files in the keystore dir, want 1", len(ents))
 	}
+	privfiletest.Check(t, path)
 
 	// Current: nothing to do, and the file isn't touched.
 	before, _ := os.ReadFile(path)

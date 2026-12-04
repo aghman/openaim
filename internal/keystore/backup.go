@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/aghman/openaim/internal/identity"
+	"github.com/aghman/openaim/internal/privfile"
 	"github.com/aghman/openaim/internal/store"
 	pb "github.com/aghman/openaim/internal/wirepb"
 )
@@ -109,7 +109,8 @@ func (k *FileKeystore) params() Params {
 }
 
 // Save stores the seed, replacing any previous file atomically. The file is
-// readable only by its owner.
+// readable only by its owner (internal/privfile: mode 0600, or on Windows
+// an owner-only ACL set at creation).
 func (k *FileKeystore) Save(seed []byte) error {
 	return k.save(seed, k.params())
 }
@@ -122,7 +123,7 @@ func (k *FileKeystore) save(seed []byte, p Params) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(k.Path, blob, 0o600)
+	return privfile.WriteReplace(k.Path, blob)
 }
 
 // Load returns the stored seed.
@@ -174,31 +175,4 @@ func (k *FileKeystore) Upgrade() (from, to Params, upgraded bool, err error) {
 		return from, from, false, err
 	}
 	return from, to, true, nil
-}
-
-// writeFileAtomic writes data to a temporary file in the same directory,
-// syncs it and renames it over path, so a crash never leaves half a file.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp) // no-op after a successful rename
-	if err := f.Chmod(perm); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

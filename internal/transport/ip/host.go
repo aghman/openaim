@@ -16,6 +16,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/holepunch"
 	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/aghman/openaim/internal/privfile"
 )
 
 // UserAgent is what OpenAIM hosts announce over identify.
@@ -98,8 +100,9 @@ func NewHost(o HostOptions) (host.Host, error) {
 }
 
 // LoadOrCreateKey reads a libp2p private key from path, creating a new
-// Ed25519 key there (mode 0600) if the file doesn't exist. Relays use it so
-// their address stays stable across restarts.
+// Ed25519 key there if the file doesn't exist, readable only by us
+// (internal/privfile). Relays use it so their address stays stable across
+// restarts.
 func LoadOrCreateKey(path string) (crypto.PrivKey, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {
@@ -116,7 +119,7 @@ func LoadOrCreateKey(path string) (crypto.PrivKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := privfile.WriteNew(path, b); err != nil {
 		return nil, err
 	}
 	return key, nil

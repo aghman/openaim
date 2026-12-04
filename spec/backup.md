@@ -54,7 +54,8 @@ Readers reject a backup whose seeds aren't 32 bytes, or whose keys or states are
 ## 3. Keystore contents
 
 The plaintext is the 32-byte identity seed. The file is written atomically: a temporary file in the same directory is
-synced, then renamed over the old one. It's readable only by its owner (mode 0600 on Unix).
+synced, then renamed over the old one. It's readable only by its owner (mode 0600 on Unix; on Windows a security
+descriptor set when the file is created, owned by the user with a protected DACL admitting only them).
 
 ### 3.1 OS keychain instead of the file
 
@@ -120,7 +121,8 @@ how, and where each half lives.
 1. The daemon generates the identity and the recovery key, and checks the pinning rule (wire.md §4.6) on them.
 2. Before anything else is saved, it writes the first backup to `FILE`, under a backup passphrase the user gives
    (`--backup-passphrase-file`, `$OPENAIM_BACKUP_PASSPHRASE` or a prompt). It holds both seeds and no buddies. `FILE` must not
-   exist, and is written with mode 0600 through a synced temporary file linked into place, so nothing is ever overwritten.
+   exist, and is written owner-only (as the keystore, §3) through a synced temporary file linked into place, so nothing is
+   ever overwritten.
 3. Only then are the keystore and the database written. The database gets the recovery **public** key. If init fails before the
    keystore holds the identity seed, it deletes the backup, which would name an identity that was never set up.
 4. The seed is dropped from memory. The keystore, the OS keychain and the database never see it.

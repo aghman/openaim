@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/keystore"
+	"github.com/aghman/openaim/internal/privfile"
 	"github.com/aghman/openaim/internal/store"
 )
 
@@ -329,48 +330,15 @@ func restoreBuddies(ctx context.Context, st *store.Store, me identity.PublicKey,
 	return added, rechecks, nil
 }
 
-// WriteNewPrivateFile writes data to path, which must not exist, with mode
-// 0600: a temporary file in the same directory is synced and then linked
-// into place, so a crash never leaves half a file and an existing file is
-// never replaced.
+// WriteNewPrivateFile writes data to path, which must not exist, readable
+// only by us (internal/privfile: mode 0600, or on Windows an owner-only
+// ACL set at creation): a temporary file in the same directory is synced
+// and then linked into place, so a crash never leaves half a file and an
+// existing file is never replaced.
 func WriteNewPrivateFile(path string, data []byte) error {
-	if _, err := os.Lstat(path); err == nil {
+	err := privfile.WriteNew(path, data)
+	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s already exists", path)
 	}
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp) // after a link, this drops the temporary name
-	if err := f.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		f.Close()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Link(tmp, path); err != nil {
-		if _, serr := os.Lstat(path); serr == nil {
-			return fmt.Errorf("%s already exists", path)
-		}
-		// No hard links on this filesystem: the check above has to do.
-		if err := os.Rename(tmp, path); err != nil {
-			return err
-		}
-	}
-	if d, err := os.Open(dir); err == nil {
-		d.Sync() // best effort: make the new name durable
-		d.Close()
-	}
-	return nil
+	return err
 }

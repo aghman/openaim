@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package privfile
 
 import (
 	"errors"
@@ -29,11 +29,9 @@ func privateFileSDDL() (string, error) {
 	return "O:" + me + "D:P(A;;FA;;;" + me + ")", nil
 }
 
-// createPrivateTemp creates a new temporary file in dir, named as
-// os.CreateTemp names them, with an owner-only security descriptor. The
-// descriptor is set at creation, so the file is never open to others, not
-// even for a moment; a hard link or a rename keeps it.
-func createPrivateTemp(dir, pattern string) (*os.File, error) {
+// privateAttrs are the security attributes that give a new file
+// privateFileSDDL.
+func privateAttrs() (*windows.SecurityAttributes, error) {
 	sddl, err := privateFileSDDL()
 	if err != nil {
 		return nil, err
@@ -44,25 +42,61 @@ func createPrivateTemp(dir, pattern string) (*os.File, error) {
 	}
 	sa := &windows.SecurityAttributes{SecurityDescriptor: sd}
 	sa.Length = uint32(unsafe.Sizeof(*sa))
+	return sa, nil
+}
+
+// createNew creates the file name, which must not exist, open for reading
+// and writing, with the security attributes sa. The descriptor is set at
+// creation, so the file is never open to others.
+func createNew(name string, sa *windows.SecurityAttributes) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), name), nil
+}
+
+// Create creates a new file at path, open for reading and writing, with an
+// owner-only security descriptor. It fails with an error wrapping
+// fs.ErrExist if anything is at path already.
+func Create(path string) (*os.File, error) {
+	sa, err := privateAttrs()
+	if err != nil {
+		return nil, err
+	}
+	f, err := createNew(path, sa)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return f, nil
+}
+
+// CreateTemp creates a new temporary file in dir, named as os.CreateTemp
+// names them, with an owner-only security descriptor.
+func CreateTemp(dir, pattern string) (*os.File, error) {
+	sa, err := privateAttrs()
+	if err != nil {
+		return nil, err
+	}
 	prefix, suffix := pattern, ""
 	if i := strings.LastIndex(pattern, "*"); i >= 0 {
 		prefix, suffix = pattern[:i], pattern[i+1:]
 	}
 	for range 10000 {
 		name := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+suffix)
-		p, err := windows.UTF16PtrFromString(name)
-		if err != nil {
-			return nil, &os.PathError{Op: "createtemp", Path: name, Err: err}
-		}
-		h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE,
-			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		f, err := createNew(name, sa)
 		if errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 			continue
 		}
 		if err != nil {
 			return nil, &os.PathError{Op: "createtemp", Path: name, Err: err}
 		}
-		return os.NewFile(uintptr(h), name), nil
+		return f, nil
 	}
 	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: os.ErrExist}
 }

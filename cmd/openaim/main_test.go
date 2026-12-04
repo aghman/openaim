@@ -25,6 +25,7 @@ import (
 	"github.com/aghman/openaim/internal/frame"
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/keystore"
+	"github.com/aghman/openaim/internal/privfile/privfiletest"
 	"github.com/aghman/openaim/internal/prompt"
 	"github.com/aghman/openaim/internal/store"
 	wpb "github.com/aghman/openaim/internal/wirepb"
@@ -526,7 +527,7 @@ func TestBackupExport(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stdout, "Wrote encrypted backup to "+out) || strings.Contains(r.stdout, "RECOVERY") {
 		t.Fatalf("backup: %+v", r)
 	}
-	checkPrivateFile(t, out)
+	privfiletest.Check(t, out)
 	blob, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
@@ -561,7 +562,7 @@ func TestBackupExport(t *testing.T) {
 	if _, err := keystore.DecodeBackup(blob, []byte("file pass")); err != nil {
 		t.Fatalf("forced backup: %v", err)
 	}
-	checkPrivateFile(t, out)
+	privfiletest.Check(t, out)
 	words := strings.Fields(x.me.Phrase())
 	if !strings.Contains(r.stdout, "1. "+words[0]) || !strings.Contains(r.stdout, "24. "+words[23]) {
 		t.Fatalf("wrong phrase:\n%s", r.stdout)

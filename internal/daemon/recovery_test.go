@@ -5,10 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/aghman/openaim/internal/keystore"
+	"github.com/aghman/openaim/internal/privfile/privfiletest"
 	"github.com/aghman/openaim/internal/store"
 )
 
@@ -57,13 +57,7 @@ func TestInitGeneratesRecoveryKeyOnlyInBackup(t *testing.T) {
 	if res.RecoveryKey == nil || res.BackupPath != path {
 		t.Fatalf("init result %+v", res)
 	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if isUnix() && fi.Mode().Perm() != 0o600 {
-		t.Fatalf("backup mode %v", fi.Mode())
-	}
+	privfiletest.Check(t, path)
 	blob, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -136,8 +130,6 @@ func TestInitGeneratesRecoveryKeyOnlyInBackup(t *testing.T) {
 		t.Fatal("recovery key changed")
 	}
 }
-
-func isUnix() bool { return runtime.GOOS != "windows" }
 
 func TestInitBackupRules(t *testing.T) {
 	dir := tempDir(t)
