@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/durationpb"
+
 	pb "github.com/aghman/openaim/internal/apipb"
 )
 
@@ -190,5 +192,50 @@ func TestStatusNetworkLine(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("verbose network lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestStatusRadio(t *testing.T) {
+	t.Parallel()
+	if got := radioSummary(&pb.RadioStatus{Spec: "/dev/ttyUSB0", LastError: "no such file"}).text; got !=
+		"disconnected, reconnecting (/dev/ttyUSB0): no such file" {
+		t.Errorf("down: %q", got)
+	}
+	r := &pb.RadioStatus{Spec: "tcp:radio.local", Connected: true, Node: 0xa1b2c3d4, Region: "US", ModemPreset: "LONG_FAST",
+		HasTelemetry: true, ChannelUtilization: 12.4, AirUtilTx: 1.5, Channel: true, ChannelIndex: 1, ChannelCreated: true,
+		Nodes: 7, HopLimit: 3, FramesIn: 4, FramesOut: 5,
+		Warnings: []*pb.RadioWarning{{Code: "channel-mqtt-uplink", Message: "uplink\x1b on"}},
+		Airtime: &pb.AirtimeStatus{DutyCyclePercent: 10, Budget: durationpb.New(6 * time.Minute),
+			Used: durationpb.New(30 * time.Second), Classes: []*pb.AirtimeClass{{Name: "im", Queued: 2}, {Name: "ack"}}}}
+	if got := radioSummary(r).text; got != "connected, node !a1b2c3d4, US LONG_FAST, channel 12% busy" {
+		t.Errorf("up: %q", got)
+	}
+	tb := &table{}
+	label := func(l string) cell { return cell{text: l} }
+	radioRows(tb, label, r)
+	var b strings.Builder
+	tb.write(&b, style{})
+	for _, want := range []string{"tcp:radio.local, 0 connection(s), up since", "OpenAIM in slot 1 (created by openaimd)",
+		"hop limit 3, 7 node(s) in its NodeDB, channel 12.4% busy, own TX 1.5%", "4 in, 5 out",
+		"30s of 6m0s used this hour (10% duty cycle), queued: 2 im"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("radio rows lack %q:\n%s", want, b.String())
+		}
+	}
+
+	// History shows the route, and that a long IM is IP-only.
+	s := style{}
+	m := &pb.Message{Direction: pb.Direction_DIRECTION_OUTGOING, Text: "hi", Delivery: pb.DeliveryState_DELIVERY_STATE_ACKED, Route: "mesh"}
+	if got := formatMessage(s, m, nil); !strings.HasSuffix(got, "[delivered via radio]") {
+		t.Errorf("mesh message %q", got)
+	}
+	m = &pb.Message{Direction: pb.Direction_DIRECTION_OUTGOING, Text: "long", Delivery: pb.DeliveryState_DELIVERY_STATE_QUEUED, IpOnly: true}
+	if got := formatMessage(s, m, nil); !strings.HasSuffix(got, "[queued, IP only]") {
+		t.Errorf("IP-only message %q", got)
+	}
+	ev := &pb.Event{Kind: &pb.Event_MessageUpdated{MessageUpdated: &pb.MessageUpdate{BuddyKey: "k", MsgId: "m",
+		Delivery: pb.DeliveryState_DELIVERY_STATE_QUEUED, Waiting: "ip-only"}}}
+	if got := formatEvent(s, ev, map[string]string{"k": "Bob"}, ""); !strings.Contains(got, "IM to Bob waiting: too long for the radio") {
+		t.Errorf("waiting %q", got)
 	}
 }

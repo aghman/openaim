@@ -198,8 +198,8 @@ func TestCounter(t *testing.T) {
 		491: "0 bytes left (3/4)",
 		492: "165 bytes left (4/4)",
 		657: "0 bytes left (4/4)",
-		658: "1 byte over (max 657)",
-		700: "43 bytes over (max 657)",
+		658: "1 byte over (max 657): IP only",
+		700: "43 bytes over (max 657): IP only",
 	}
 	for n, want := range cases {
 		if got := counterText(n); got != want {
@@ -219,18 +219,15 @@ func TestCounter(t *testing.T) {
 	h.keys(strings.Repeat("e", 657-326))
 	h.waitView("0 bytes left (4/4)")
 	h.keys("f")
-	h.waitView("1 byte over (max 657)")
+	h.waitView("1 byte over (max 657): IP only")
+	// Too long for the radio, it still goes: the daemon seals it for IP
+	// routes only.
 	h.keys("enter")
-	h.waitView("shorten the message to send it")
-	if sent, _, _ := f.calls(); len(sent) != 0 {
-		t.Fatalf("over-long IM sent: %d", len(sent))
-	}
-	// Back under the limit, it goes.
-	h.keys("backspace", "enter")
 	h.waitFor("send", func() bool { s, _, _ := f.calls(); return len(s) == 1 })
-	if s, _, _ := f.calls(); len(s[0].text) != 657 {
+	if s, _, _ := f.calls(); len(s[0].text) != 658 {
 		t.Fatalf("sent %d bytes", len(s[0].text))
 	}
+	h.waitView("[queued, IP only]", "Too long for the radio: it goes over the internet only.")
 }
 
 func TestIncomingMessage(t *testing.T) {
@@ -645,6 +642,20 @@ func TestNetworkEvents(t *testing.T) {
 	f.push(ev(&pb.Event_MessageUpdated{MessageUpdated: &pb.MessageUpdate{MsgId: id, BuddyKey: "kalice00",
 		Delivery: pb.DeliveryState_DELIVERY_STATE_ACKED, FragCount: 1, AckedMask: 1}}))
 	h.waitView("[13:02] me: hi  [delivered]")
+	// A second IM goes by radio.
+	h.keys("by radio", "enter")
+	h.waitView("[13:02] me: by radio  [queued]")
+	id2 := h.m.convs["kalice00"].msgs[1].GetMsgId()
+	f.push(ev(&pb.Event_MessageUpdated{MessageUpdated: &pb.MessageUpdate{MsgId: id2, BuddyKey: "kalice00",
+		Delivery: pb.DeliveryState_DELIVERY_STATE_SENT, FragCount: 1, Route: "mesh"}}))
+	h.waitView("[13:02] me: by radio  [sent by radio]")
+	f.push(ev(&pb.Event_MessageUpdated{MessageUpdated: &pb.MessageUpdate{MsgId: id2, BuddyKey: "kalice00",
+		Delivery: pb.DeliveryState_DELIVERY_STATE_ACKED, FragCount: 1, AckedMask: 1}}))
+	h.waitView("[13:02] me: by radio  [delivered by radio]")
+	// An IP-only IM waiting while Alice is reachable only by radio.
+	f.push(ev(&pb.Event_MessageUpdated{MessageUpdated: &pb.MessageUpdate{MsgId: id, BuddyKey: "kalice00",
+		Delivery: pb.DeliveryState_DELIVERY_STATE_ACKED, FragCount: 1, AckedMask: 1, Waiting: "ip-only"}}))
+	h.waitView("Waiting: too long for the radio, and Alice is reachable only by radio.")
 	// Updates for messages we don't have are ignored.
 	f.push(ev(&pb.Event_MessageUpdated{MessageUpdated: &pb.MessageUpdate{MsgId: "00000000000000ff", BuddyKey: "kbob0000"}}))
 	f.push(ev(&pb.Event_BuddyAdded{BuddyAdded: buddy("kzed0000", "Zed", "Buddies", online, true)})) // a marker

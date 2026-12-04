@@ -272,7 +272,14 @@ func formatEvent(s style, ev *pb.Event, names map[string]string, me string) stri
 		return line
 	case *pb.Event_MessageUpdated:
 		u := k.MessageUpdated
-		return at + fmt.Sprintf("IM to %s %s (%s)", nameFor(names, u.GetBuddyKey()), deliveryName(u.GetDelivery()), clean(u.GetMsgId()))
+		state := deliveryName(u.GetDelivery())
+		if r := sentRouteName(u.GetRoute()); r != "" {
+			state += " via " + r
+		}
+		if u.GetWaiting() == "ip-only" {
+			state = "waiting: too long for the radio, needs an internet route"
+		}
+		return at + fmt.Sprintf("IM to %s %s (%s)", nameFor(names, u.GetBuddyKey()), state, clean(u.GetMsgId()))
 	}
 	return at + "unknown event"
 }

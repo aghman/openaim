@@ -227,6 +227,18 @@ func deliveryName(s pb.DeliveryState) string {
 	return ""
 }
 
+// sentRouteName is how a message went, for history and watch: "direct",
+// "relay", "radio"; "" if unknown.
+func sentRouteName(r string) string {
+	switch r {
+	case "direct", "relay":
+		return r
+	case "mesh":
+		return "radio"
+	}
+	return ""
+}
+
 // presenceText is our own presence: "online", or `away: "message"`, the
 // away message as we wrote it (%n and the other variables unexpanded:
 // they're for the buddies who read it).

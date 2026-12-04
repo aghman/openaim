@@ -447,6 +447,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.addMessage(msg.resp.GetMessage())
+		if msg.resp.GetMessage().GetIpOnly() {
+			m.setNotice("Too long for the radio: it goes over the internet only.")
+		}
 		return m, nil
 
 	case presenceMsg:
@@ -572,7 +575,13 @@ func (m *Model) updateMessage(u *pb.MessageUpdate) {
 	}
 	msg := proto.Clone(c.msgs[i]).(*pb.Message)
 	msg.Delivery, msg.AckedMask, msg.FragCount = u.GetDelivery(), u.GetAckedMask(), u.GetFragCount()
+	if u.GetRoute() != "" {
+		msg.Route = u.GetRoute()
+	}
 	c.msgs[i] = msg
+	if u.GetWaiting() == waitingIPOnly && u.GetBuddyKey() == m.open {
+		m.setNotice("Waiting: too long for the radio, and " + m.nameFor(u.GetBuddyKey()) + " is reachable only by radio.")
+	}
 }
 
 func (m *Model) removeBuddy(key string) {
@@ -673,10 +682,6 @@ func (m *Model) openConv(key string) tea.Cmd {
 func (m *Model) send() tea.Cmd {
 	text := m.input.Value()
 	if m.open == "" || strings.TrimSpace(text) == "" {
-		return nil
-	}
-	if bud := m.imBudget(); len(text) > bud.max() {
-		m.setErr(bud.counterText(len(text)) + ": shorten the message to send it")
 		return nil
 	}
 	m.input.Reset()

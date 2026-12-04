@@ -67,11 +67,13 @@ func (b imBudget) capacity(n int) (frags, left int) {
 	return frags, b.first + (frags-1)*b.later - n
 }
 
-// counterText is "159 bytes left (1/4)", or "12 bytes over (max 657)".
+// counterText is "159 bytes left (1/4)", or "12 bytes over (max 657): IP
+// only": a longer IM is sealed for internet routes only and can't go by
+// radio (Message.ip_only).
 func (b imBudget) counterText(n int) string {
 	frags, left := b.capacity(n)
 	if left < 0 {
-		return fmt.Sprintf("%d %s over (max %d)", -left, plural(-left, "byte"), b.max())
+		return fmt.Sprintf("%d %s over (max %d): IP only", -left, plural(-left, "byte"), b.max())
 	}
 	return fmt.Sprintf("%d %s left (%d/%d)", left, plural(left, "byte"), frags, b.frags)
 }
@@ -116,19 +118,35 @@ func fmtWhen(t, now time.Time) string {
 	return t.Format("Jan 02 15:04")
 }
 
-func deliveryMark(d pb.DeliveryState) string {
-	switch d {
+func deliveryMark(msg *pb.Message) string {
+	var mark string
+	switch msg.GetDelivery() {
 	case pb.DeliveryState_DELIVERY_STATE_QUEUED:
-		return "[queued]"
+		mark = "queued"
 	case pb.DeliveryState_DELIVERY_STATE_SENT:
-		return "[sent]"
+		mark = "sent"
 	case pb.DeliveryState_DELIVERY_STATE_ACKED:
-		return "[delivered]"
+		mark = "delivered"
 	case pb.DeliveryState_DELIVERY_STATE_FAILED:
-		return "[failed]"
+		mark = "failed"
+	default:
+		return ""
 	}
-	return ""
+	if msg.GetRoute() == routeMesh && msg.GetDelivery() != pb.DeliveryState_DELIVERY_STATE_QUEUED {
+		mark += " by radio"
+	}
+	if msg.GetIpOnly() && msg.GetDelivery() == pb.DeliveryState_DELIVERY_STATE_QUEUED {
+		mark += ", IP only"
+	}
+	return "[" + mark + "]"
 }
+
+// The daemon's names for a message's mesh route and its IP-only wait
+// (Message.route, MessageUpdate.waiting).
+const (
+	routeMesh     = "mesh"
+	waitingIPOnly = "ip-only"
+)
 
 // messageLines renders one IM, wrapped to width:
 //
@@ -178,7 +196,7 @@ func (m *Model) messageLines(msg *pb.Message, width int) []string {
 			lines[i] = strings.Repeat(" ", indent) + lines[i]
 		}
 	}
-	if mark := deliveryMark(msg.GetDelivery()); out && mark != "" {
+	if mark := deliveryMark(msg); out && mark != "" {
 		st := t.dim
 		if msg.GetDelivery() == pb.DeliveryState_DELIVERY_STATE_FAILED {
 			st = t.errStyle

@@ -146,7 +146,7 @@ func (f *fake) SendIM(_ context.Context, buddy, text string) (*pb.SendIMResponse
 	f.sent = append(f.sent, sendCall{buddy, text})
 	f.nextID++
 	m := &pb.Message{MsgId: fmt.Sprintf("%016x", f.nextID), BuddyKey: buddy, Direction: pb.Direction_DIRECTION_OUTGOING, Text: text,
-		SentAt: timestamppb.New(testNow), Delivery: pb.DeliveryState_DELIVERY_STATE_QUEUED}
+		SentAt: timestamppb.New(testNow), Delivery: pb.DeliveryState_DELIVERY_STATE_QUEUED, IpOnly: len(text) > 657}
 	return &pb.SendIMResponse{MsgId: m.MsgId, Message: m}, nil
 }
 

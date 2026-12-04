@@ -25,7 +25,7 @@ func TestBudgetFor(t *testing.T) {
 	}
 	for n, want := range map[int]string{
 		0: "158 bytes left (1/4)", 158: "0 bytes left (1/4)", 159: "165 bytes left (2/4)",
-		656: "0 bytes left (4/4)", 657: "1 byte over (max 656)",
+		656: "0 bytes left (4/4)", 657: "1 byte over (max 656): IP only",
 	} {
 		if got := b.counterText(n); got != want {
 			t.Errorf("counterText(%d) = %q, want %q", n, got, want)
@@ -53,12 +53,7 @@ func TestCounterUsesBuddyBudget(t *testing.T) {
 	h.keys("enter") // Alice
 	h.waitView("158 bytes left (1/4)")
 	h.keys(strings.Repeat("a", 657))
-	h.waitView("1 byte over (max 656)")
-	h.keys("enter")
-	h.waitView("shorten the message to send it")
-	if sent, _, _ := f.calls(); len(sent) != 0 {
-		t.Fatalf("over-long IM sent: %d", len(sent))
-	}
+	h.waitView("1 byte over (max 656): IP only")
 }
 
 func TestRouteBadge(t *testing.T) {

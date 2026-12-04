@@ -73,10 +73,14 @@ var cmdStatus = &command{
 	help: `Prints the identity key and key ID, presence, buddy count (and how many
 buddies have handle warnings), queued messages, and one line on the
 network, e.g. "online via relay, 3 sessions, DHT 12 peers" or "offline".
+With a radio (openaimd run --radio) a line on it, e.g. "connected, node
+!a1b2c3d4, US LONG_FAST, channel 12% busy", and any warnings about its
+setup (an MQTT uplink, a node name that names you, no region set).
 --verbose adds everything else the daemon reports: version, data dir,
 start time, uptime, the buddy counts by state, the network in detail (our
 current peer ID, relay reservations, listen addresses, DHT, and every
-session: the buddy it belongs to, direct or relay, and since when),
+session: the buddy it belongs to, direct or relay, and since when), the
+radio in detail (channel, telemetry, frames, the airtime budget),
 and a summary of the local metrics: rejected frames, deliveries and ACK
 latency, relay resets, handle warnings ("openaim metrics" has them all).
 --json prints the status only.
@@ -107,6 +111,12 @@ latency, relay resets, handle warnings ("openaim metrics" has them all).
 			}
 			t.row(label("Queued"), cell{text: fmt.Sprintf("%d message(s)", st.GetQueuedMessages())})
 			t.row(label("Network"), networkSummary(st.GetNetwork()))
+			if r := st.GetRadio(); r != nil {
+				t.row(label("Radio"), radioSummary(r))
+				for _, w := range r.GetWarnings() {
+					t.row(label("Warning"), cell{text: "⚠ radio: " + clean(w.GetMessage()), color: yellow})
+				}
+			}
 			if *verbose {
 				t.row(label("By state"), cell{text: fmt.Sprintf("%d accepted, %d pending-out, %d pending-in, %d blocked",
 					bc.GetAccepted(), bc.GetPendingOut(), bc.GetPendingIn(), bc.GetBlocked())})
@@ -126,6 +136,7 @@ latency, relay resets, handle warnings ("openaim metrics" has them all).
 				t.row(label("Started"), cell{text: fmtTime(st.GetStartedAt())})
 				t.row(label("Uptime"), cell{text: fmtDuration(st.GetUptime())})
 				networkRows(t, label, st.GetNetwork())
+				radioRows(t, label, st.GetRadio())
 				if err := cl.metricsRows(ctx, t, label); err != nil {
 					return err
 				}
@@ -367,7 +378,7 @@ in person or over a call you trust; if it matches, run verify again with
 // ---- send
 
 // maxStdinText bounds what send reads from stdin; the daemon enforces the
-// real (much smaller) limit.
+// real limit (the IP layout's capacity, a little smaller).
 const maxStdinText = 64 << 10
 
 var cmdSend = &command{
@@ -375,7 +386,9 @@ var cmdSend = &command{
 	noIntersperse: true,
 	help: `The words after the buddy are joined with spaces. With "-" the text is
 read from stdin (one trailing newline is dropped). Flags must come before
-the buddy; everything after it is text.
+the buddy; everything after it is text. Text longer than the radio can
+carry (about 650 bytes) goes only over the internet, and waits while the
+buddy is reachable only by radio; send says so on stderr.
 `,
 	setup: func(*flag.FlagSet) runFunc {
 		return func(ctx context.Context, cl *cli, args []string) error {
@@ -407,6 +420,9 @@ the buddy; everything after it is text.
 				return cl.emit(r)
 			}
 			fmt.Fprintln(cl.e.stdout, clean(r.GetMsgId()))
+			if r.GetMessage().GetIpOnly() {
+				fmt.Fprintln(cl.e.stderr, "note: too long for the radio; it goes only over the internet (IP)")
+			}
 			return nil
 		}
 	},
@@ -481,6 +497,12 @@ func formatMessage(s style, m *pb.Message, names map[string]string) string {
 	if m.GetDirection() == pb.Direction_DIRECTION_OUTGOING {
 		who, color = "me", dim
 		if d := deliveryName(m.GetDelivery()); d != "" {
+			if r := sentRouteName(m.GetRoute()); r != "" && m.GetDelivery() != pb.DeliveryState_DELIVERY_STATE_QUEUED {
+				d += " via " + r
+			}
+			if m.GetIpOnly() && m.GetDelivery() != pb.DeliveryState_DELIVERY_STATE_ACKED {
+				d += ", IP only"
+			}
 			suffix = "  " + s.paint(dim, "["+d+"]")
 		}
 	}
@@ -772,4 +794,78 @@ func sessionCell(p *pb.SessionInfo) cell {
 		state, color = "down", dim
 	}
 	return cell{text: fmt.Sprintf("%s  %s  %s", who, state, clean(p.GetPeerId())), color: color}
+}
+
+// radioSummary is status's one line on the radio.
+func radioSummary(r *pb.RadioStatus) cell {
+	if !r.GetConnected() {
+		text := "disconnected, reconnecting (" + clean(r.GetSpec()) + ")"
+		if e := r.GetLastError(); e != "" {
+			text += ": " + clean(e)
+		}
+		return cell{text: text, color: yellow}
+	}
+	text := fmt.Sprintf("connected, node !%08x, %s %s", r.GetNode(), clean(r.GetRegion()), clean(r.GetModemPreset()))
+	if r.GetHasTelemetry() {
+		text += fmt.Sprintf(", channel %.0f%% busy", r.GetChannelUtilization())
+	}
+	color := ""
+	if !r.GetChannel() {
+		text, color = text+", no OpenAIM channel", yellow
+	}
+	return cell{text: text, color: color}
+}
+
+// radioRows adds the radio in detail to `status --verbose`.
+func radioRows(t *table, label func(string) cell, r *pb.RadioStatus) {
+	if r == nil {
+		return
+	}
+	conn := fmt.Sprintf("%s, %d connection(s)", clean(r.GetSpec()), r.GetConnects())
+	if r.GetConnected() {
+		conn += ", up since " + fmtTime(r.GetSince())
+	} else if e := r.GetLastError(); e != "" {
+		conn += ", last error: " + clean(e)
+	}
+	t.row(label("Radio dev"), cell{text: conn})
+	switch {
+	case r.GetChannel():
+		ch := fmt.Sprintf("OpenAIM in slot %d", r.GetChannelIndex())
+		if r.GetChannelCreated() {
+			ch += " (created by openaimd)"
+		}
+		t.row(label("Channel"), cell{text: ch})
+	case r.GetChannelError() != "":
+		t.row(label("Channel"), cell{text: "not set up: " + clean(r.GetChannelError()), color: yellow})
+	}
+	if r.GetConnected() {
+		tel := fmt.Sprintf("hop limit %d, %d node(s) in its NodeDB", r.GetHopLimit(), r.GetNodes())
+		if r.GetHasTelemetry() {
+			tel += fmt.Sprintf(", channel %.1f%% busy, own TX %.1f%%", r.GetChannelUtilization(), r.GetAirUtilTx())
+		}
+		if r.GetQueueMaxlen() > 0 {
+			tel += fmt.Sprintf(", TX queue %d/%d free", r.GetQueueFree(), r.GetQueueMaxlen())
+		}
+		t.row(label("Mesh"), cell{text: tel})
+	}
+	t.row(label("Frames"), cell{text: fmt.Sprintf("%d in, %d out, %d send failure(s), %d dropped",
+		r.GetFramesIn(), r.GetFramesOut(), r.GetSendFailures(), r.GetDroppedFrames())})
+	if a := r.GetAirtime(); a != nil {
+		text := fmt.Sprintf("%s of %s used this hour (%.0f%% duty cycle)", fmtDuration(a.GetUsed()),
+			fmtDuration(a.GetBudget()), a.GetDutyCyclePercent())
+		var queued []string
+		for _, c := range a.GetClasses() {
+			if c.GetQueued() > 0 {
+				queued = append(queued, fmt.Sprintf("%d %s", c.GetQueued(), clean(c.GetName())))
+			}
+		}
+		if len(queued) > 0 {
+			text += ", queued: " + strings.Join(queued, ", ")
+		}
+		color := ""
+		if a.GetBusy() {
+			text, color = text+", channel busy", yellow
+		}
+		t.row(label("Airtime"), cell{text: text, color: color})
+	}
 }
