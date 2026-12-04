@@ -1,0 +1,6 @@
+# Byte-exact data. The code or tests hash or byte-compare these files, so
+# their line endings must never be converted: a Windows checkout with
+# core.autocrlf would otherwise break the BIP-39 list's pinned SHA-256 and
+# the golden vectors.
+internal/identity/wordlist/english.txt -text
+spec/vectors/*.json -text
