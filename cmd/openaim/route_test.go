@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"net"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
 
+	"github.com/aghman/openaim/internal/api"
 	pb "github.com/aghman/openaim/internal/apipb"
 )
 
@@ -25,7 +25,7 @@ func (l *listOnly) ListBuddies(context.Context, *pb.ListBuddiesRequest) (*pb.Lis
 func serveFake(t *testing.T, srv pb.DaemonServer) string {
 	t.Helper()
 	sock := filepath.Join(shortDir(t), "s.sock")
-	lis, err := net.Listen("unix", sock)
+	lis, err := api.Listen(sock) // a pipe on Windows, where Dial looks for one
 	if err != nil {
 		t.Fatal(err)
 	}
