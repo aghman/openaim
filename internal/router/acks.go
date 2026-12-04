@@ -412,7 +412,7 @@ func (r *Router) sendAcks(buddyID int64, mesh bool, l *lease) {
 			return
 		}
 		err = r.meshCall(ctx, l, r.cfg.MeshTiming.BroadcastSendTimeout(1), func(c context.Context) error {
-			return r.cfg.Mesh.Broadcast(c, frames)
+			return r.cfg.Mesh.Broadcast(withMeshTraffic(c, MeshAck), frames)
 		})
 	} else {
 		err = r.transportSend(ctx, l, route, frames)

@@ -248,6 +248,7 @@ type meshRec struct {
 	frames [][]byte
 	acked  []bool // a DM's firmware acks
 	err    error
+	kind   MeshTraffic
 }
 
 // fakeMesh is a fake radio. ACKs sealed by fakeSeal in the mesh layout are
@@ -284,7 +285,7 @@ func (m *fakeMesh) setFail(err error) {
 	m.mu.Unlock()
 }
 
-func (m *fakeMesh) SendDM(_ context.Context, node uint32, frames [][]byte) ([]bool, error) {
+func (m *fakeMesh) SendDM(ctx context.Context, node uint32, frames [][]byte) ([]bool, error) {
 	cp := cloneFrames(frames)
 	m.mu.Lock()
 	err, dmAck, deliver := m.fail, m.dmAck, m.deliver
@@ -298,7 +299,8 @@ func (m *fakeMesh) SendDM(_ context.Context, node uint32, frames [][]byte) ([]bo
 			}
 		}
 	}
-	m.calls = append(m.calls, meshRec{at: m.clock.Now(), dm: true, node: node, frames: cp, acked: acked, err: err})
+	m.calls = append(m.calls, meshRec{at: m.clock.Now(), dm: true, node: node, frames: cp, acked: acked, err: err,
+		kind: MeshTrafficOf(ctx)})
 	m.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -309,11 +311,11 @@ func (m *fakeMesh) SendDM(_ context.Context, node uint32, frames [][]byte) ([]bo
 	return acked, nil
 }
 
-func (m *fakeMesh) Broadcast(_ context.Context, frames [][]byte) error {
+func (m *fakeMesh) Broadcast(ctx context.Context, frames [][]byte) error {
 	cp := cloneFrames(frames)
 	m.mu.Lock()
 	err, deliver := m.fail, m.deliver
-	m.calls = append(m.calls, meshRec{at: m.clock.Now(), frames: cp, err: err})
+	m.calls = append(m.calls, meshRec{at: m.clock.Now(), frames: cp, err: err, kind: MeshTrafficOf(ctx)})
 	m.mu.Unlock()
 	if err == nil && deliver != nil {
 		deliver(ViaMeshBroadcast, cp)
@@ -352,7 +354,13 @@ func (m *fakeMesh) acks(t *testing.T) []*pb.Ack {
 	var out []*pb.Ack
 	for _, c := range m.all() {
 		if c.err != nil || !bytes.HasPrefix(c.frames[0], meshAckPrefix) {
+			if c.kind != MeshMessage {
+				t.Fatalf("message frames sent as %v traffic", c.kind)
+			}
 			continue
+		}
+		if c.kind != MeshAck {
+			t.Fatalf("mesh ACK sent as %v traffic", c.kind)
 		}
 		if c.dm || len(c.frames) != 1 {
 			t.Fatalf("mesh ACK sent as %d frames, DM %v", len(c.frames), c.dm)

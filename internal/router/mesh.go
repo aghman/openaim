@@ -27,6 +27,39 @@ type MeshSender interface {
 	Available() bool
 }
 
+// MeshTraffic says what a MeshSender call carries, for a sender that paces
+// the radio by priority (the airtime governor, design §6.2: IM > ack >
+// presence). The frames are sealed, so the sender can't tell by itself;
+// the router puts it in the call's context (MeshTrafficOf).
+type MeshTraffic uint8
+
+const (
+	// MeshMessage: an outbox message's frames (an IM, a BUDDY_ACCEPT, ...).
+	MeshMessage MeshTraffic = iota
+	// MeshAck: an ACK message sent by mesh broadcast.
+	MeshAck
+)
+
+func (t MeshTraffic) String() string {
+	if t == MeshAck {
+		return "ack"
+	}
+	return "message"
+}
+
+type meshTrafficKey struct{}
+
+func withMeshTraffic(ctx context.Context, t MeshTraffic) context.Context {
+	return context.WithValue(ctx, meshTrafficKey{}, t)
+}
+
+// MeshTrafficOf is what the MeshSender call made with ctx carries:
+// MeshMessage unless the router said otherwise.
+func MeshTrafficOf(ctx context.Context) MeshTraffic {
+	t, _ := ctx.Value(meshTrafficKey{}).(MeshTraffic)
+	return t
+}
+
 // MeshState is what is known of a buddy's mesh reachability.
 type MeshState uint8
 
