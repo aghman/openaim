@@ -198,8 +198,19 @@ type netState struct {
 	// upSince is when each session that is up came up (sessionEventLoop).
 	upSince map[lpeer.ID]time.Time
 
+	// sessPresMu orders telling presence about sessions: the session event
+	// loop holds it while it tells presence about an event, and
+	// sessionUpIfUp across its check and its SessionUp. Taken before mu.
+	sessPresMu sync.Mutex
+
 	// onHurry, if set, sees every hurry before the publisher does (tests).
 	onHurry atomic.Pointer[func(identity.PublicKey)]
+	// onSessionChecked, if set, runs in sessionUpIfUp between finding the
+	// session with a peer up and telling presence (tests).
+	onSessionChecked atomic.Pointer[func(lpeer.ID)]
+	// onSessionEvent, if set, sees each session event as the loop takes
+	// it, before it is handled (tests).
+	onSessionEvent atomic.Pointer[func(ip.SessionEvent)]
 }
 
 // hurry puts our rendezvous records for buddy k out without the

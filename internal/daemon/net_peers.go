@@ -229,7 +229,38 @@ func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bo
 			s.sess.Drop(drop)
 		}
 	}
+	s.sessionUpIfUp(k, p)
+}
+
+// sessionUpIfUp tells presence that a session with p, attributed to buddy
+// k, is up, if it is up now.
+//
+// "Is it up? Then tell presence" must not interleave with the session event
+// loop (openaim-nxb.64). Unordered, a Down could be handled between the
+// check and the tell: presence would apply that SessionDown (or ignore it,
+// for a peer it didn't know yet), then the late SessionUp, and go on
+// thinking a dead session is up. So both run under sessPresMu, which the
+// loop holds while it tells presence about an event. ip.Sessions changes a
+// session's state before it emits the event for the change (both under the
+// session's lock), so:
+//   - if we see it up, any Down after our check is handled by the loop
+//     after our SessionUp, and peerOf names k by then, so it reaches
+//     presence;
+//   - if we see it down, we tell nothing, and the Up that brings it back
+//     comes after our check: the loop handles it with peerOf naming k.
+func (s *netState) sessionUpIfUp(k identity.PublicKey, p lpeer.ID) {
+	s.sessPresMu.Lock()
+	defer s.sessPresMu.Unlock()
+	s.mu.Lock()
+	ours := s.peerOf[p] == k // what the loop goes by
+	s.mu.Unlock()
+	if !ours {
+		return
+	}
 	if ps, ok := s.sess.Peer(p); ok && ps.Up {
+		if h := s.onSessionChecked.Load(); h != nil {
+			(*h)(p)
+		}
 		s.pres.SessionUp(k, string(p))
 	}
 }
@@ -240,8 +271,10 @@ func (s *netState) sessionEventLoop() {
 	defer s.wg.Done()
 	relayed := map[lpeer.ID]bool{} // sessions up, and whether over a relay
 	for e := range s.sess.Events() {
+		if h := s.onSessionEvent.Load(); h != nil {
+			(*h)(e)
+		}
 		s.mu.Lock()
-		k, ok := s.peerOf[e.Peer]
 		if !e.Up {
 			delete(s.upSince, e.Peer)
 		} else if _, was := s.upSince[e.Peer]; !was {
@@ -256,23 +289,34 @@ func (s *netState) sessionEventLoop() {
 				s.met.sessionUps.With("direct").Inc()
 			}
 			s.rch.SessionUp(e.Peer)
-			if ok {
-				s.pres.SessionUp(k, string(e.Peer))
+		} else {
+			if r, up := relayed[e.Peer]; up {
+				if r {
+					s.met.relayResets.Inc()
+				}
+				delete(relayed, e.Peer)
 			}
-			s.routesMayHaveChanged() // up, or a relay ↔ direct migration
-			continue
+			s.rch.SessionDown(e.Peer)
 		}
-		if r, up := relayed[e.Peer]; up {
-			if r {
-				s.met.relayResets.Inc()
-			}
-			delete(relayed, e.Peer)
-		}
-		s.rch.SessionDown(e.Peer)
-		if ok {
-			s.pres.SessionDown(k, string(e.Peer))
-		}
-		s.routesMayHaveChanged()
+		s.tellPresence(e)
+		s.routesMayHaveChanged() // up, down, or a relay ↔ direct migration
+	}
+}
+
+// tellPresence tells presence about a session event, if its peer is
+// attributed to a buddy. Ordered with sessionUpIfUp: see there.
+func (s *netState) tellPresence(e ip.SessionEvent) {
+	s.sessPresMu.Lock()
+	defer s.sessPresMu.Unlock()
+	s.mu.Lock()
+	k, ok := s.peerOf[e.Peer]
+	s.mu.Unlock()
+	switch {
+	case !ok:
+	case e.Up:
+		s.pres.SessionUp(k, string(e.Peer))
+	default:
+		s.pres.SessionDown(k, string(e.Peer))
 	}
 }
 
@@ -304,9 +348,7 @@ func (s *netState) accepted(b store.Buddy, r *pb.Reach) {
 		s.attribute(b.ID, b.Key, route.Peer, true)
 	}
 	for _, p := range peers {
-		if ps, ok := s.sess.Peer(p); ok && ps.Up {
-			s.pres.SessionUp(b.Key, string(p))
-		}
+		s.sessionUpIfUp(b.Key, p)
 	}
 	s.rt.Kick(b.ID)
 	// They are about to look us up: our record for them shouldn't wait

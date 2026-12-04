@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	lpeer "github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 
 	"github.com/aghman/openaim/internal/body"
@@ -454,4 +456,57 @@ func TestNetworkDoorClosePresenceInFlight(t *testing.T) {
 	if d := time.Since(start); d < a.opts.PresenceGrace || d >= buddyTimeout {
 		t.Fatalf("offline after %v: want the %v grace, before the %v timeout", d, a.opts.PresenceGrace, buddyTimeout)
 	}
+}
+
+// TestNetworkSessionDownBetweenCheckAndTell: attributing a peer finds its
+// session up and tells presence; the session going down in between must
+// still reach presence after that, not before it, or presence goes on
+// thinking a dead session is up (openaim-nxb.64). The hooks force the
+// interleaving: b's network goes once a has found the session up, and a's
+// session event loop has taken the Down before a tells presence.
+func TestNetworkSessionDownBetweenCheckAndTell(t *testing.T) {
+	r := nettest.StartRelay(t, nil)
+	long := func(o *NetworkOptions) { o.PresenceGrace, o.BuddyTimeout = time.Minute, 3*time.Minute }
+	a, b := newNetDaemon(t, "alice", r, long), newNetDaemon(t, "bob", r, long)
+	befriend(t, a, b)
+	bKey, bPeer := b.Identity(), b.net.node.ID()
+	id := mustBuddy(t, a.Node, bKey).ID
+	waitUntil(t, "a's session with b up and told", func() bool {
+		ps, ok := a.net.sess.Peer(bPeer)
+		st, _ := a.net.pres.Buddy(bKey)
+		return ok && ps.Up && st.Connected
+	})
+
+	taken := make(chan struct{})
+	var takenOnce sync.Once
+	onEvent := func(e ip.SessionEvent) {
+		if e.Peer == bPeer && !e.Up {
+			takenOnce.Do(func() { close(taken) })
+		}
+	}
+	a.net.onSessionEvent.Store(&onEvent)
+	var fired atomic.Bool
+	onChecked := func(p lpeer.ID) {
+		if p != bPeer || !fired.CompareAndSwap(false, true) {
+			return
+		}
+		b.net.sess.Close()
+		b.net.node.Close()
+		select {
+		case <-taken:
+		case <-time.After(20 * time.Second):
+			t.Error("a's session event loop never took the Down")
+		}
+		// A loop not ordered with us handles the Down now.
+		time.Sleep(200 * time.Millisecond)
+	}
+	a.net.onSessionChecked.Store(&onChecked)
+	a.net.attribute(id, bKey, bPeer, false)
+	if !fired.Load() {
+		t.Fatal("attribute didn't find the session up")
+	}
+	waitUntil(t, "a's presence to see b's session down", func() bool {
+		st, _ := a.net.pres.Buddy(bKey)
+		return !st.Connected && st.InGrace
+	})
 }
