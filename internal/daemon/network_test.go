@@ -49,8 +49,9 @@ type netDaemon struct {
 }
 
 // newNetDaemon initializes an identity in a new data dir with the relay in
-// its network.json, and starts it.
-func newNetDaemon(t *testing.T, name string, r *nettest.Relay) *netDaemon {
+// its network.json, and starts it with testNetwork's options, changed by
+// each of tweak.
+func newNetDaemon(t *testing.T, name string, r *nettest.Relay, tweak ...func(*NetworkOptions)) *netDaemon {
 	t.Helper()
 	dir := tempDir(t)
 	c := initCfg(dir)
@@ -60,6 +61,9 @@ func newNetDaemon(t *testing.T, name string, r *nettest.Relay) *netDaemon {
 	}
 	r.WriteNetworkJSON(t, dir)
 	d := &netDaemon{t: t, name: name, dir: dir, opts: testNetwork(r)}
+	for _, f := range tweak {
+		f(d.opts)
+	}
 	d.start()
 	t.Cleanup(d.stop)
 	return d
@@ -346,10 +350,33 @@ func TestNetworkRestart(t *testing.T) {
 // TestNetworkDoorClose: a buddy whose network vanishes without signing off
 // (a crash, a pulled cable) is shown offline once the grace period passes
 // without a session coming back.
+//
+// Two things used to let the heartbeat timeout win instead, under load:
+//   - a PRESENCE from b still on its way when b's network went: a applying
+//     it after the session went down cancels the grace (docs/presence.md),
+//     so only the timeout was left. b's heartbeats are now an hour apart,
+//     and b's network goes only once a has applied every PRESENCE b sent.
+//   - the timeout (4s from b's last PRESENCE) is only ~1s behind the grace
+//     (2s from a noticing the session down), so noticing slowly lost the
+//     race. a's timeout is raised well clear of it.
 func TestNetworkDoorClose(t *testing.T) {
 	r := nettest.StartRelay(t, nil)
-	a, b := newNetDaemon(t, "alice", r), newNetDaemon(t, "bob", r)
+	const buddyTimeout = 15 * time.Second
+	a := newNetDaemon(t, "alice", r, func(o *NetworkOptions) { o.BuddyTimeout = buddyTimeout })
+	b := newNetDaemon(t, "bob", r, func(o *NetworkOptions) { o.HeartbeatInterval, o.BuddyTimeout = time.Hour, 3*time.Hour })
 	befriend(t, a, b)
+
+	// Nothing from b in flight: every PRESENCE b sent, applied (or found
+	// stale) by a. b sends no more on its own: no heartbeats.
+	if err := b.net.pres.WaitSent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sent := b.net.pres.Stats().Sent
+	waitUntil(t, "a to take every PRESENCE b sent", func() bool {
+		st := a.net.pres.Stats()
+		return st.Received+st.Stale >= sent
+	})
+
 	ia := a.mark()
 	start := time.Now()
 	b.net.sess.Close() // no OFFLINE presence goes out
@@ -357,7 +384,7 @@ func TestNetworkDoorClose(t *testing.T) {
 	i := a.waitEvent(ia, "bob offline", presenceOf(b.Identity(), Offline))
 	e := a.eventsSince(i - 1)[0]
 	if !e.BuddyPresence.DoorClose() || e.BuddyPresence.Reason != "door-close" {
-		t.Fatalf("bob went offline with %+v", e.BuddyPresence)
+		t.Fatalf("bob went offline with %+v (%d PRESENCE sent, a has %+v)", e.BuddyPresence, sent, a.net.pres.Stats())
 	}
 	if d := time.Since(start); d < a.opts.PresenceGrace {
 		t.Fatalf("offline after %v, before the %v grace", d, a.opts.PresenceGrace)

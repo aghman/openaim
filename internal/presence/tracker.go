@@ -149,6 +149,10 @@ func (t *Tracker) SignOff(ctx context.Context) error {
 	return t.drain(ctx)
 }
 
+// WaitSent waits until no PRESENCE is queued or in flight to any buddy, or
+// ctx ends. New sends may start right after (a heartbeat, a session up).
+func (t *Tracker) WaitSent(ctx context.Context) error { return t.drain(ctx) }
+
 // drain waits until no send is queued or in flight.
 func (t *Tracker) drain(ctx context.Context) error {
 	t.mu.Lock()

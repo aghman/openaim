@@ -807,6 +807,24 @@ func TestNoIdleWithoutActivityReports(t *testing.T) {
 	}
 }
 
+func TestWaitSent(t *testing.T) {
+	h := newHarness(t, nil)
+	h.must(h.tr.SetBuddies([]identity.PublicKey{alice, bob}))
+	h.must(h.tr.SessionUp(alice, "pa")) // door open: a PRESENCE to alice
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := h.tr.WaitSent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.snd.to(alice); len(s) != 1 || h.tr.Stats().Sent != 1 {
+		t.Fatalf("after WaitSent: %d send(s) to alice, stats %+v", len(s), h.tr.Stats())
+	}
+	// Nothing to send: it returns at once.
+	if err := h.tr.WaitSent(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSignOffSendsOffline(t *testing.T) {
 	h := newHarness(t, nil)
 	h.must(h.tr.SetBuddies([]identity.PublicKey{alice, bob}))
