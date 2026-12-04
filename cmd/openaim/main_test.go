@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/aghman/openaim/internal/api"
@@ -23,6 +25,7 @@ import (
 	"github.com/aghman/openaim/internal/frame"
 	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/keystore"
+	"github.com/aghman/openaim/internal/prompt"
 	"github.com/aghman/openaim/internal/store"
 	wpb "github.com/aghman/openaim/internal/wirepb"
 )
@@ -481,6 +484,33 @@ func TestWatchInterrupt(t *testing.T) {
 	cancel()
 	if code := <-done; code != 0 {
 		t.Fatalf("interrupted watch exited %d: %s", code, errb.String())
+	}
+}
+
+// Ctrl-C at a prompt or during a call exits 130, as openaimd does.
+func TestInterruptExitCode(t *testing.T) {
+	t.Parallel()
+	x := newH(t)
+	interrupted := func(string) ([]byte, error) { return nil, prompt.ErrInterrupted }
+	out := filepath.Join(shortDir(t), "oa-backup")
+	r := x.cli(opts{secret: interrupted}, "backup", "export", "--out", out)
+	if r.code != 130 || !strings.Contains(r.stderr, "canceled") {
+		t.Fatalf("interrupted backup prompt: %+v", r)
+	}
+	r = x.cli(opts{secret: interrupted}, "--json", "backup", "export", "--out", out)
+	if m := jsonObj(t, r.stderr); r.code != 130 || m["exit_code"] != float64(130) || m["code"] != "canceled" {
+		t.Fatalf("interrupted backup prompt, --json: %+v", r)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("interrupted export wrote %s: %v", out, err)
+	}
+
+	cl := &cli{}
+	for _, err := range []error{context.Canceled, status.Error(codes.Canceled, "context canceled")} {
+		var ce *cliError
+		if !errors.As(cl.rpcErr(err), &ce) || ce.code != exitInterrupted {
+			t.Errorf("rpcErr(%v) = %+v", err, ce)
+		}
 	}
 }
 
@@ -970,8 +1000,15 @@ func TestFormatNetworkEvents(t *testing.T) {
 			Delivery: pb.DeliveryState_DELIVERY_STATE_ACKED}}}, "IM to Bob delivered (00ff)"},
 		{&pb.Event{Time: at, Kind: &pb.Event_MessageUpdated{MessageUpdated: &pb.MessageUpdate{MsgId: "00fe", BuddyKey: "kbob",
 			Delivery: pb.DeliveryState_DELIVERY_STATE_SENT}}}, "IM to Bob sent (00fe)"},
+		// A buddy's away message is expanded for us: %n is our name.
+		{&pb.Event{Time: at, Kind: &pb.Event_BuddyPresence{BuddyPresence: &pb.BuddyPresence{
+			Buddy: &pb.Buddy{IdentityKey: "kbob", Petname: "Bob", Presence: &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_AWAY,
+				AwayMessage: "brb %n \x1b[2J"}}}}}, `Bob is away: "brb Alice ` + "�" + `[2J"`},
+		// Our own away message is shown as we wrote it.
+		{&pb.Event{Time: at, Kind: &pb.Event_PresenceChanged{PresenceChanged: &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_AWAY,
+			AwayMessage: "brb %n"}}}, `presence: away: "brb %n"`},
 	} {
-		if got := formatEvent(style{}, c.ev, names); !strings.HasSuffix(got, c.want) {
+		if got := formatEvent(style{}, c.ev, names, "Alice"); !strings.HasSuffix(got, c.want) {
 			t.Errorf("got %q, want …%q", got, c.want)
 		}
 	}

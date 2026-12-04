@@ -501,7 +501,8 @@ func withBold(c string) string {
 var cmdAway = &command{
 	name: "away", synopsis: "[--none | message...]", summary: "set yourself away, with an away message",
 	help: `The words are joined with spaces. %n, %d and %t in the message become the
-buddy's name, the date and the time when it is sent. The message is saved:
+reader's name, the date and the time as each buddy reads it (status and
+away show it as you wrote it; %% is a literal %). The message is saved:
 without one, away reuses the last away message you set (as AIM did), and
 "openaim back" keeps it for next time. --none goes away without a message.
 The presence persists across daemon restarts.
@@ -619,7 +620,7 @@ func waitUnlocked(ctx context.Context, lock string, timeout time.Duration) error
 		}
 		select {
 		case <-ctx.Done():
-			return &cliError{code: exitError, kind: "canceled", msg: "canceled while openaimd was stopping"}
+			return &cliError{code: exitInterrupted, kind: "canceled", msg: "canceled while openaimd was stopping"}
 		case <-deadline:
 			who := "openaimd"
 			if pid != 0 {

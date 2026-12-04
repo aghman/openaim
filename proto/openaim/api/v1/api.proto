@@ -229,6 +229,10 @@ message Status {
   // Buddies whose handle status is MOVED or UNVERIFIED: the handle no
   // longer proves the key they were added with.
   uint32 handle_warnings = 13;
+  // The display name our buddy requests and accepts offer (openaimd run
+  // --display-name), or empty. Clients use it for %n when they show a buddy's away
+  // message, falling back to key_id.
+  string display_name = 14;
 }
 
 // The IP transport's state, for `openaim status --verbose`.

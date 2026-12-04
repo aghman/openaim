@@ -199,6 +199,11 @@ func TestInviteRequestAccept(t *testing.T) {
 	bob := w.add(nodeOpts{name: "Bob"})
 	asub := alice.Subscribe()
 	defer asub.Close()
+	// Status reports the name our requests and accepts offer (clients use
+	// it for %n in away messages).
+	if st, err := alice.Status(ctx); err != nil || st.DisplayName != "Alice" {
+		t.Fatalf("status display name %q %v", st.DisplayName, err)
+	}
 
 	inv, err := alice.CreateInvite(InviteOptions{})
 	if err != nil || inv.Invite.Contact != contact || inv.Note != "" || !strings.HasPrefix(inv.Link, invite.Prefix) {

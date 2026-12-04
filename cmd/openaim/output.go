@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/aghman/openaim/internal/apipb"
+	"github.com/aghman/openaim/internal/awaymsg"
 	"github.com/aghman/openaim/internal/termtext"
 )
 
@@ -226,11 +227,24 @@ func deliveryName(s pb.DeliveryState) string {
 	return ""
 }
 
-// presenceText is "online", or `away: "message"`.
+// presenceText is our own presence: "online", or `away: "message"`, the
+// away message as we wrote it (%n and the other variables unexpanded:
+// they're for the buddies who read it).
 func presenceText(p *pb.Presence) string {
+	return awayPresence(p, p.GetAwayMessage())
+}
+
+// buddyPresenceText is a buddy's presence, with their away message
+// expanded as we read it at the time now (awaymsg.Expand); me is what %n
+// stands for (awaymsg.ReaderName).
+func buddyPresenceText(p *pb.Presence, me string, now time.Time) string {
+	return awayPresence(p, awaymsg.Expand(p.GetAwayMessage(), me, now))
+}
+
+func awayPresence(p *pb.Presence, msg string) string {
 	s := presenceName(p.GetState())
-	if p.GetState() == pb.PresenceState_PRESENCE_STATE_AWAY && p.GetAwayMessage() != "" {
-		s += fmt.Sprintf(": %q", clean(p.GetAwayMessage()))
+	if p.GetState() == pb.PresenceState_PRESENCE_STATE_AWAY && msg != "" {
+		s += fmt.Sprintf(": %q", clean(msg))
 	}
 	return s
 }

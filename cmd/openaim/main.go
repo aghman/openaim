@@ -42,6 +42,9 @@ const (
 	exitNotRunning = 3 // no daemon answers on the socket
 	exitNotFound   = 4 // no such buddy (NOT_FOUND)
 	exitExists     = 5 // the buddy is already on the list (ALREADY_EXISTS)
+	// exitInterrupted is Ctrl-C (or SIGTERM) at a prompt or while waiting
+	// on the daemon: the shell's status for SIGINT, as openaimd uses.
+	exitInterrupted = prompt.ExitInterrupted
 )
 
 // EnvBackupPassphrase supplies the backup passphrase non-interactively.
@@ -84,7 +87,7 @@ func newEnv(stdin io.Reader, stdout, stderr io.Writer) *env {
 		e.readSecret = func(msg string) ([]byte, error) {
 			b, err := prompt.Secret(fd, stderr, msg)
 			if errors.Is(err, prompt.ErrInterrupted) {
-				return nil, &cliError{code: exitError, kind: "canceled", msg: "canceled"}
+				return nil, errInterrupted()
 			}
 			return b, err
 		}
@@ -213,6 +216,7 @@ Exit codes:
   0  success              3  openaimd is not running
   1  error                4  no such buddy
   2  usage error          5  buddy already on the list
+  130  interrupted (Ctrl-C at a prompt or while waiting on openaimd)
 
 Run "openaim help <command>" for a command's details.
 `

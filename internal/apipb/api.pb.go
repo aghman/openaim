@@ -548,8 +548,12 @@ type Status struct {
 	// Buddies whose handle status is MOVED or UNVERIFIED: the handle no
 	// longer proves the key they were added with.
 	HandleWarnings uint32 `protobuf:"varint,13,opt,name=handle_warnings,json=handleWarnings,proto3" json:"handle_warnings,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The display name our buddy requests and accepts offer (openaimd run
+	// --display-name), or empty. Clients use it for %n when they show a buddy's away
+	// message, falling back to key_id.
+	DisplayName   string `protobuf:"bytes,14,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Status) Reset() {
@@ -671,6 +675,13 @@ func (x *Status) GetHandleWarnings() uint32 {
 		return x.HandleWarnings
 	}
 	return 0
+}
+
+func (x *Status) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
 }
 
 // The IP transport's state, for `openaim status --verbose`.
@@ -4479,7 +4490,7 @@ var File_openaim_api_v1_api_proto protoreflect.FileDescriptor
 const file_openaim_api_v1_api_proto_rawDesc = "" +
 	"\n" +
 	"\x18openaim/api/v1/api.proto\x12\x0eopenaim.api.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x12\n" +
-	"\x10GetStatusRequest\"\xa9\x04\n" +
+	"\x10GetStatusRequest\"\xcc\x04\n" +
 	"\x06Status\x12!\n" +
 	"\fidentity_key\x18\x01 \x01(\tR\videntityKey\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x18\n" +
@@ -4495,7 +4506,8 @@ const file_openaim_api_v1_api_proto_rawDesc = "" +
 	" \x01(\tR\vrecoveryKey\x127\n" +
 	"\anetwork\x18\v \x01(\v2\x1d.openaim.api.v1.NetworkStatusR\anetwork\x12'\n" +
 	"\x0fhandle_registry\x18\f \x01(\tR\x0ehandleRegistry\x12'\n" +
-	"\x0fhandle_warnings\x18\r \x01(\rR\x0ehandleWarnings\"\xd2\x03\n" +
+	"\x0fhandle_warnings\x18\r \x01(\rR\x0ehandleWarnings\x12!\n" +
+	"\fdisplay_name\x18\x0e \x01(\tR\vdisplayName\"\xd2\x03\n" +
 	"\rNetworkStatus\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x1e\n" +
 	"\n" +

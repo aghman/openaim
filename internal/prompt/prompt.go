@@ -21,8 +21,7 @@ import (
 )
 
 // ErrInterrupted means the user pressed Ctrl-C (or the process got SIGTERM)
-// at the prompt. Commands exit with ExitInterrupted or their own cancel
-// convention.
+// at the prompt. openaimd and openaim both exit with ExitInterrupted.
 var ErrInterrupted = errors.New("interrupted")
 
 // ExitInterrupted is the shell's exit status for a command stopped by

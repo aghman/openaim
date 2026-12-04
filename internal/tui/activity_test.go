@@ -87,31 +87,6 @@ func TestActivityReports(t *testing.T) {
 	}
 }
 
-func TestExpandAway(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 11, 28, 9, 5, 0, 0, time.Local)
-	for _, c := range []struct{ in, want string }{
-		{"", ""},
-		{"at class", "at class"},
-		{"hi %n!", "hi ~me00!"},
-		{"left %d at %t", "left Nov 28, 2026 at 09:05"},
-		{"100%% sure", "100% sure"},
-		{"%%n is literal", "%n is literal"},
-		{"%x %s %1 %", "%x %s %1 %"},
-		{"%%%n%", "%~me00%"},
-		{"%é", "%é"},
-		{"%n%n", "~me00~me00"},
-	} {
-		if got := expandAway(c.in, "~me00", now); got != c.want {
-			t.Errorf("expandAway(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-	// The name is inserted as text: never expanded itself.
-	if got := expandAway("%n", "%t", now); got != "%t" {
-		t.Errorf("name expanded twice: %q", got)
-	}
-}
-
 func TestAwayMessageVariables(t *testing.T) {
 	t.Parallel()
 	f := fourBuddies()
@@ -124,6 +99,18 @@ func TestAwayMessageVariables(t *testing.T) {
 	if strings.ContainsAny(h.m.awayText("%n"), "\x1b\x07") {
 		t.Fatal("the expanded name was not cleaned")
 	}
+}
+
+// %n is the display name we offer buddies when we have one.
+func TestAwayMessageDisplayName(t *testing.T) {
+	t.Parallel()
+	f := fourBuddies()
+	f.buddies[1].Presence.AwayMessage = "brb %n"
+	f.status.DisplayName = "Alice\x1b[2J"
+	h := startUp(t, f)
+	h.selectBuddy("kbob0000")
+	h.keys("enter")
+	h.waitView("Bob · ~kbob · away: brb Alice�[2J")
 }
 
 func TestActivityNotSentWhileDown(t *testing.T) {

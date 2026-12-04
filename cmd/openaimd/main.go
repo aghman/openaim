@@ -69,7 +69,7 @@ and refuses a --keystore that names a different one.
 
 The passphrase (file keystore only) comes from --passphrase-file, else
 $OPENAIM_PASSPHRASE, else a terminal prompt. It is never taken as a
-command-line argument.
+command-line argument. Ctrl-C at a prompt exits 130, as openaim does.
 Run "openaimd <command> -h" for a command's flags.
 `
 

@@ -58,6 +58,7 @@ func (s *server) GetStatus(ctx context.Context, _ *pb.GetStatusRequest) (*pb.Sta
 		Network:        networkPB(s.n.Network()),
 		HandleRegistry: s.n.Registry(),
 		HandleWarnings: uint32(st.HandleWarnings),
+		DisplayName:    st.DisplayName,
 	}, nil
 }
 

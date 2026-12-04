@@ -143,7 +143,7 @@ func (cl *cli) askYes(ctx context.Context, q string) (bool, error) {
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(cl.e.stderr)
-		return false, &cliError{code: exitError, kind: "canceled", msg: "canceled"}
+		return false, errInterrupted()
 	case a := <-got:
 		s := strings.ToLower(strings.TrimSpace(a.line))
 		return s == "y" || s == "yes", a.err

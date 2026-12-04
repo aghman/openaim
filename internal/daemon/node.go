@@ -348,11 +348,15 @@ type Status struct {
 	// HandleWarnings counts buddies whose handle status is moved or
 	// unverified.
 	HandleWarnings int
+	// DisplayName is the name our buddy requests and accepts offer
+	// (Config.DisplayName), or empty.
+	DisplayName string
 }
 
 // Status reports counts and our presence.
 func (n *Node) Status(ctx context.Context) (Status, error) {
-	s := Status{Identity: n.Identity(), Started: n.started, Buddies: map[store.BuddyState]int{}, Presence: n.Presence()}
+	s := Status{Identity: n.Identity(), Started: n.started, Buddies: map[store.BuddyState]int{}, Presence: n.Presence(),
+		DisplayName: n.cfg.DisplayName}
 	buddies, err := n.store.Buddies(ctx)
 	if err != nil {
 		return s, err

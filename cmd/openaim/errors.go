@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/aghman/openaim/internal/api"
+	"github.com/aghman/openaim/internal/prompt"
 )
 
 // cliError is a failure with its exit code and a stable kind for --json.
@@ -37,7 +38,11 @@ func (cl *cli) fail(err error) int {
 		return exitOK
 	}
 	var ce *cliError
-	if !errors.As(err, &ce) {
+	switch {
+	case errors.As(err, &ce):
+	case errors.Is(err, prompt.ErrInterrupted):
+		ce = errInterrupted()
+	default:
 		ce = &cliError{code: exitError, kind: "error", msg: err.Error()}
 	}
 	prefix := "openaim"
@@ -68,6 +73,12 @@ func (cl *cli) fail(err error) int {
 	return ce.code
 }
 
+// errInterrupted is Ctrl-C at a prompt or during a call: exit 130, the
+// shell's status for SIGINT (openaimd exits the same way).
+func errInterrupted() *cliError {
+	return &cliError{code: exitInterrupted, kind: "canceled", msg: "canceled"}
+}
+
 // rpcErr turns a gRPC error into a cliError with the right exit code. It
 // goes by the code and the daemon's ErrorInfo reason (api.ErrorReason),
 // never by the message text.
@@ -76,7 +87,7 @@ func (cl *cli) rpcErr(err error) error {
 		return nil
 	}
 	if errors.Is(err, context.Canceled) {
-		return &cliError{code: exitError, kind: "canceled", msg: "canceled"}
+		return errInterrupted()
 	}
 	st, ok := status.FromError(err)
 	if !ok {
@@ -118,7 +129,8 @@ func (cl *cli) statusErr(code codes.Code, reason, msg string) *cliError {
 		return &cliError{code: exitError, kind: "timeout",
 			msg: fmt.Sprintf("openaimd did not answer within %v", cl.g.timeout), hint: "raise --timeout"}
 	case codes.Canceled:
-		return &cliError{code: exitError, kind: "canceled", msg: "canceled"}
+		// The client's context ended: Ctrl-C.
+		return errInterrupted()
 	}
 	return &cliError{code: exitError, kind: strings.ToLower(code.String()), msg: msg}
 }

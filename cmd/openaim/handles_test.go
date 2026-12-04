@@ -346,14 +346,14 @@ func TestFormatHandleWarningEvent(t *testing.T) {
 	b := &pb.Buddy{IdentityKey: "kbob", KeyId: "~kbob", DisplayName: "bob", Handle: "bob.example.com", ShortHandle: "bob",
 		HandleStatus: pb.HandleStatus_HANDLE_STATUS_MOVED, HandleMovedTo: carol.Public().String()}
 	names := map[string]string{}
-	got := formatEvent(style{}, &pb.Event{Time: timestamppb.Now(), Kind: &pb.Event_BuddyHandleWarning{BuddyHandleWarning: b}}, names)
+	got := formatEvent(style{}, &pb.Event{Time: timestamppb.Now(), Kind: &pb.Event_BuddyHandleWarning{BuddyHandleWarning: b}}, names, "")
 	if want := "⚠ handle warning: bob.example.com now points to " + carol.Public().KeyID() + "; bob stays pinned to ~kbob"; !strings.HasSuffix(got, want) {
 		t.Fatalf("got %q, want …%q", got, want)
 	}
 	if names["kbob"] != "bob" {
 		t.Fatalf("names %v", names)
 	}
-	got = formatEvent(style{}, &pb.Event{Time: timestamppb.Now(), Kind: &pb.Event_BuddyChanged{BuddyChanged: b}}, names)
+	got = formatEvent(style{}, &pb.Event{Time: timestamppb.Now(), Kind: &pb.Event_BuddyChanged{BuddyChanged: b}}, names, "")
 	if !strings.Contains(got, "bob (~kbob, , unknown, bob ⚠ moved)") {
 		t.Fatalf("changed: %q", got)
 	}

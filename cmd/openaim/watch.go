@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pb "github.com/aghman/openaim/internal/apipb"
+	"github.com/aghman/openaim/internal/awaymsg"
 )
 
 var cmdWatch = &command{
@@ -118,6 +119,7 @@ func (cl *cli) watch(ctx context.Context, goal watchGoal) error {
 			msg: fmt.Sprintf("%s after %d of %s", why, seen, goal)}
 	}
 	var names map[string]string
+	var me string // what %n stands for in buddies' away messages
 	s := cl.style()
 	for {
 		ev, err := stream.Recv()
@@ -168,6 +170,11 @@ func (cl *cli) watch(ctx context.Context, goal watchGoal) error {
 				if names, err = cl.buddyNames(ctx); err != nil {
 					return err
 				}
+				st, err := unary(ctx, cl, rpcGetStatus, &pb.GetStatusRequest{})
+				if err != nil {
+					return err
+				}
+				me = awaymsg.ReaderName(st.GetDisplayName(), st.GetKeyId())
 				fmt.Fprintln(cl.e.stderr, "Watching openaimd events (Ctrl-C to stop).")
 			}
 		}
@@ -175,7 +182,7 @@ func (cl *cli) watch(ctx context.Context, goal watchGoal) error {
 		if ev.GetReady() == nil {
 			if goal.kind != "" && eventKind(ev) != goal.kind {
 				if !cl.g.json {
-					formatEvent(s, ev, names) // keeps the names current
+					formatEvent(s, ev, names, me) // keeps the names current
 				}
 				continue
 			}
@@ -185,7 +192,7 @@ func (cl *cli) watch(ctx context.Context, goal watchGoal) error {
 			if err := cl.emit(ev); err != nil {
 				return err
 			}
-		} else if line := formatEvent(s, ev, names); line != "" {
+		} else if line := formatEvent(s, ev, names, me); line != "" {
 			fmt.Fprintln(cl.e.stdout, line)
 		}
 		if counts {
@@ -196,8 +203,9 @@ func (cl *cli) watch(ctx context.Context, goal watchGoal) error {
 	}
 }
 
-// formatEvent is one human line for an event, and keeps names current.
-func formatEvent(s style, ev *pb.Event, names map[string]string) string {
+// formatEvent is one human line for an event, and keeps names current. me
+// is our name for %n in buddies' away messages (awaymsg.ReaderName).
+func formatEvent(s style, ev *pb.Event, names map[string]string, me string) string {
 	at := s.paint(dim, ev.GetTime().AsTime().Local().Format("15:04:05")) + " "
 	buddy := func(b *pb.Buddy) string {
 		w := ""
@@ -246,7 +254,7 @@ func formatEvent(s style, ev *pb.Event, names map[string]string) string {
 	case *pb.Event_BuddyPresence:
 		p := k.BuddyPresence
 		names[p.GetBuddy().GetIdentityKey()] = buddyName(p.GetBuddy())
-		line := at + s.paint(bold, buddyName(p.GetBuddy())) + " is " + presenceText(p.GetBuddy().GetPresence())
+		line := at + s.paint(bold, buddyName(p.GetBuddy())) + " is " + buddyPresenceText(p.GetBuddy().GetPresence(), me, ev.GetTime().AsTime())
 		switch {
 		case p.GetDoorOpen():
 			line += " (signed on)"

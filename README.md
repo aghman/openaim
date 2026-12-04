@@ -30,7 +30,8 @@ bin/openaimd run --public      # a relay + DHT bootstrap node with a fixed peer 
 ```
 
 The keystore passphrase comes from `--passphrase-file`, `$OPENAIM_PASSPHRASE`, or a terminal prompt
-without echo; Ctrl-C at any passphrase prompt (here, `openaim backup export`, `openaim tui`) stops at once.
+without echo; Ctrl-C at any passphrase prompt (here, `openaim backup export`, `openaim tui`) stops at once,
+with exit status 130.
 No community bootstrap or relay nodes are operated yet: list one you run (`--public`) in both daemons'
 `network.json`. How the daemon wires the network is in [docs/network.md](docs/network.md).
 Regenerate the API stubs with `scripts/gen-apipb.sh` (needs `protoc-gen-go` and `protoc-gen-go-grpc`).
@@ -71,7 +72,7 @@ bin/openaim shutdown --wait && bin/openaimd run      # --wait returns once the d
 `--json` prints one JSON object per result (the API's messages in proto3 JSON with `.proto` field names);
 errors then go to stderr as `{"error":…,"code":…,"exit_code":…,"reason":…}` (`reason`: the daemon's
 ErrorInfo reason, e.g. `HANDLE_LOOKUP_UNAVAILABLE`, when it gave one). Exit codes: 0 ok, 1 error, 2 usage,
-3 daemon not running, 4 no such buddy, 5 buddy already added. The backup passphrase comes from
+3 daemon not running, 4 no such buddy, 5 buddy already added, 130 interrupted (Ctrl-C). The backup passphrase comes from
 `--passphrase-file`, `$OPENAIM_BACKUP_PASSPHRASE`, or a terminal prompt. `invite --qr` draws black on white
 on a terminal with colors; with `NO_COLOR` or when piped it draws light blocks for light-on-dark terminals.
 `openaim help <command>` has the details.
@@ -96,7 +97,8 @@ reconnects by itself. Without `--embedded` it asks before starting a daemon; the
 (bold, italic and reverse stay).
 
 The TUI tells the daemon when you type (at most every 30 s), so after 10 minutes without a key buddies
-see you as idle. In a buddy's away message, `%n` becomes your name (your key ID for now), `%d` today's
-date, `%t` the time and `%%` a `%`; nothing else is expanded. Buddies signing on and off flash in the status bar.
+see you as idle. In a buddy's away message (here and in `openaim watch`), `%n` becomes your name (the
+`--display-name` openaimd offers buddies, else your key ID), `%d` today's date, `%t` the time and `%%` a `%`;
+nothing else is expanded. Buddies signing on and off flash in the status bar.
 `--sounds` rings the terminal bell: `im-only` (default) for an IM outside the conversation you're typing in
 (or while the terminal is in the background), `on` for sign-on/sign-off too, `off` never.
