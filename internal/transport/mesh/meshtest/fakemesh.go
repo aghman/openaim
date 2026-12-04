@@ -75,6 +75,7 @@ type FakeMesh struct {
 	radios   map[uint32]*FakeRadio
 	explicit bool
 	links    map[[2]uint32]Link
+	lost     int // transmissions lost to a link's Loss
 
 	sched *scheduler
 }
@@ -196,6 +197,14 @@ func (m *FakeMesh) materializeLocked() {
 	}
 }
 
+// Lost is how many single transmissions over a link (a packet, a relay of
+// it, or an ack) were lost to the link's Loss so far.
+func (m *FakeMesh) Lost() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lost
+}
+
 // Close stops the mesh's scheduler; pending deliveries are dropped.
 func (m *FakeMesh) Close() { m.sched.close() }
 
@@ -252,6 +261,7 @@ func (m *FakeMesh) floodLocked(src *FakeRadio, pkt *pb.MeshPacket, key chanKey, 
 					continue
 				}
 				if ls[i].Loss > 0 && m.rng.Float64() < ls[i].Loss {
+					m.lost++
 					continue
 				}
 				heard[n] = true

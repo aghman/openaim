@@ -142,6 +142,9 @@ func TestRadioDMFailures(t *testing.T) {
 		if err != nil || res.Status != mesh.DMFailed || res.Reason != pb.Routing_NO_RESPONSE {
 			t.Fatalf("%+v %v", res, err)
 		}
+		if n := m.Lost(); n != 4 { // the send and the firmware's 3 retransmissions
+			t.Fatalf("lost %d transmissions", n)
+		}
 	})
 	t.Run("TOO_LARGE", func(t *testing.T) {
 		fr := meshtest.New()
