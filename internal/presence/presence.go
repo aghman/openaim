@@ -46,6 +46,11 @@ const (
 	// DefaultBuddyTimeout is 2.5 × DefaultHeartbeatInterval: two heartbeats
 	// may be lost before a buddy is shown OFFLINE.
 	DefaultBuddyTimeout = DefaultHeartbeatInterval * 5 / 2
+	// DefaultMeshTimeout is how long a buddy heard live (ReceivedLive: a
+	// mesh beacon) is shown as present without hearing from them again.
+	// Beacons go out every ~30 minutes ± 5 (design §6.2), so 75 minutes
+	// survives one lost beacon and the jitter of the next.
+	DefaultMeshTimeout = 75 * time.Minute
 	// DefaultGrace is the "door close" grace period after a session goes
 	// down. It exceeds go-libp2p's 2-minute relay reset (design §6.1).
 	DefaultGrace       = 3 * time.Minute
@@ -179,6 +184,11 @@ type Config struct {
 	// Grace is the "door close" grace period after a buddy's last session
 	// goes down.
 	Grace time.Duration
+	// MeshTimeout keeps a buddy heard live (ReceivedLive, a mesh beacon)
+	// present this long after the last such body, session or not: no
+	// door-close grace starts in that time, and the heartbeat timeout is
+	// pushed back to it. A sign-off still shows them OFFLINE at once.
+	MeshTimeout time.Duration
 	// IdleAfter marks us idle after this long without activity; negative
 	// disables idle detection. Idle detection starts with the first
 	// Activity report (or LastActivity).
@@ -223,6 +233,7 @@ func (c Config) withDefaults() (Config, error) {
 	def(&c.HeartbeatJitter, DefaultHeartbeatJitter)
 	def(&c.BuddyTimeout, c.HeartbeatInterval*5/2)
 	def(&c.Grace, DefaultGrace)
+	def(&c.MeshTimeout, DefaultMeshTimeout)
 	def(&c.IdleAfter, DefaultIdleAfter)
 	def(&c.RetryDelay, DefaultRetryDelay)
 	def(&c.FetchRetry, DefaultFetchRetry)
@@ -237,7 +248,7 @@ func (c Config) withDefaults() (Config, error) {
 		c.State = Online
 	}
 	switch {
-	case c.HeartbeatInterval < 0 || c.HeartbeatJitter < 0 || c.BuddyTimeout < 0 || c.Grace < 0 ||
+	case c.HeartbeatInterval < 0 || c.HeartbeatJitter < 0 || c.BuddyTimeout < 0 || c.Grace < 0 || c.MeshTimeout < 0 ||
 		c.RetryDelay < 0 || c.FetchRetry < 0 || c.SendTimeout < 0:
 		return c, fmt.Errorf("%w: negative duration", ErrInvalid)
 	case 2*c.HeartbeatJitter >= c.HeartbeatInterval:
@@ -333,6 +344,10 @@ type BuddyStatus struct {
 	LastHeard time.Time // last applied PRESENCE
 	Connected bool      // at least one session is up
 	InGrace   bool      // sessions down, door-close grace running
+	// LiveHeard is the last body through ReceivedLive (a mesh beacon) while
+	// the buddy was shown present; zero if none since they last went
+	// offline. They stay present until LiveHeard + Config.MeshTimeout.
+	LiveHeard time.Time
 }
 
 // Stats are counters since New.

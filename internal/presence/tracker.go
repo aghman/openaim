@@ -61,6 +61,7 @@ type buddy struct {
 	stamp     Stamp
 	haveStamp bool
 	lastHeard time.Time
+	liveHeard time.Time // last ReceivedLive; zero: none since offline
 
 	peers      map[string]struct{}
 	graceUntil time.Time // zero: no grace running
@@ -335,8 +336,9 @@ func (t *Tracker) SessionDown(k identity.PublicKey, peer string) error {
 	delete(b.peers, peer)
 	if len(b.peers) == 0 {
 		b.hbDue = time.Time{}
-		if b.state != Offline {
-			b.graceUntil = t.clk.Now().Add(t.cfg.Grace)
+		// A buddy heard on the mesh lately is still there: no door close.
+		if now := t.clk.Now(); b.state != Offline && !t.meshLiveLocked(b, now) {
+			b.graceUntil = now.Add(t.cfg.Grace)
 		}
 	}
 	return nil
@@ -385,11 +387,17 @@ func (t *Tracker) Received(k identity.PublicKey, sent Stamp, p *pb.Presence) err
 
 // ReceivedLive is Received for a body that is itself proof that buddy k is
 // reachable now, session or not: it cancels a running door-close grace as a
-// session coming up does. It is meant for M2 mesh beacons, heard over the
+// session coming up does. It is meant for mesh beacons, heard over the
 // radio as they are sent, so that a buddy whose IP session went down but
 // who is still on the mesh isn't shown offline. Bodies that arrive over an
 // IP session, or that may have been held on the way (a mailbox), are not
 // proof of life: use Received.
+//
+// Beacons are far apart (~30 minutes), so a buddy heard live stays present
+// for Config.MeshTimeout after it: their last session going down starts no
+// grace in that time, and the heartbeat timeout waits for it. A body that
+// is stale (ErrStale: an IP PRESENCE overtook it) still counts as proof of
+// life for a buddy shown present; only its contents are ignored.
 func (t *Tracker) ReceivedLive(k identity.PublicKey, sent Stamp, p *pb.Presence) error {
 	return t.received(k, sent, p, true)
 }
@@ -410,6 +418,9 @@ func (t *Tracker) received(k identity.PublicKey, sent Stamp, p *pb.Presence, liv
 	now := t.clk.Now()
 	if b.haveStamp && !sent.after(b.stamp) && (b.state != Offline || now.Sub(b.since) < t.cfg.Grace) {
 		t.stats.Stale++
+		if live && b.state != Offline {
+			b.liveHeard, b.graceUntil = now, time.Time{}
+		}
 		return ErrStale
 	}
 	t.stats.Received++
@@ -428,12 +439,16 @@ func (t *Tracker) received(k identity.PublicKey, sent Stamp, p *pb.Presence, liv
 	// delayed past the whole grace, or no session was ever up): start one,
 	// as a session going down would, or the buddy is shown online until the
 	// heartbeat timeout. A session coming up cancels it.
-	if !live && len(b.peers) == 0 && b.graceUntil.IsZero() {
+	// A buddy heard live on the mesh lately needs no grace either.
+	if !live && len(b.peers) == 0 && b.graceUntil.IsZero() && !t.meshLiveLocked(b, now) {
 		b.graceUntil = now.Add(t.cfg.Grace)
 	}
 	before := b.shown()
 	from := b.state
 	b.lastHeard = now
+	if live {
+		b.liveHeard = now
+	}
 	if b.state != to {
 		b.state, b.since = to, now
 	}
@@ -715,7 +730,7 @@ func (b *buddy) cachedAway(rev uint32) (AwayMessage, bool) {
 func (b *buddy) status() BuddyStatus {
 	s := BuddyStatus{
 		Buddy: b.key, State: b.state, Since: b.since, IdleMinutes: b.idleMinutes, IdleSince: b.idleSince,
-		AwayRev: b.awayRev, MeshNode: b.meshNode, LastHeard: b.lastHeard,
+		AwayRev: b.awayRev, MeshNode: b.meshNode, LastHeard: b.lastHeard, LiveHeard: b.liveHeard,
 		Connected: len(b.peers) > 0, InGrace: !b.graceUntil.IsZero(),
 	}
 	if a, ok := b.cachedAway(b.awayRev); ok {
@@ -728,7 +743,7 @@ func (t *Tracker) goOfflineLocked(b *buddy, now time.Time, reason Reason) {
 	from := b.state
 	b.state, b.since = Offline, now
 	b.idleMinutes, b.idleSince = 0, time.Time{}
-	b.graceUntil = time.Time{}
+	b.graceUntil, b.liveHeard = time.Time{}, time.Time{}
 	t.transitionLocked(b, from, now, reason)
 }
 
@@ -766,14 +781,23 @@ func (t *Tracker) tickLocked(now time.Time) time.Time {
 	t.ownChangedLocked(before, now, ReasonIdle)
 	for _, b := range t.buddies {
 		if !b.graceUntil.IsZero() {
-			if !now.Before(b.graceUntil) {
+			switch {
+			case t.meshLiveLocked(b, now):
+				b.graceUntil = time.Time{} // still heard on the mesh
+			case !now.Before(b.graceUntil):
 				t.goOfflineLocked(b, now, ReasonDoorClose)
-			} else {
+			default:
 				next = earliest(next, b.graceUntil)
 			}
 		}
 		if b.state != Offline {
-			if due := b.lastHeard.Add(t.cfg.BuddyTimeout); !now.Before(due) {
+			due := b.lastHeard.Add(t.cfg.BuddyTimeout)
+			if !b.liveHeard.IsZero() {
+				if m := b.liveHeard.Add(t.cfg.MeshTimeout); m.After(due) {
+					due = m
+				}
+			}
+			if !now.Before(due) {
 				t.goOfflineLocked(b, now, ReasonTimeout)
 			} else {
 				next = earliest(next, due)
@@ -790,6 +814,12 @@ func (t *Tracker) tickLocked(now time.Time) time.Time {
 		}
 	}
 	return next
+}
+
+// meshLiveLocked reports whether buddy b was heard live (ReceivedLive)
+// within MeshTimeout of now.
+func (t *Tracker) meshLiveLocked(b *buddy, now time.Time) bool {
+	return !b.liveHeard.IsZero() && now.Before(b.liveHeard.Add(t.cfg.MeshTimeout))
 }
 
 func earliest(a, b time.Time) time.Time {
@@ -944,9 +974,12 @@ func (t *Tracker) jitteredLocked() time.Duration {
 
 // ---- Away messages ----
 
-// awayRev is the rev advertised for an away message: a hash of its text, so
-// it changes with the text without being persisted, and returns to an old
-// value (still cached by buddies) when an old text comes back. 0 means none.
+// AwayRev is the rev advertised for an away message (PRESENCE away_rev):
+// a hash of its text, so it changes with the text without being persisted,
+// and returns to an old value (still cached by buddies) when an old text
+// comes back. 0 means none.
+func AwayRev(text string) uint32 { return awayRev(text) }
+
 func awayRev(text string) uint32 {
 	if text == "" {
 		return 0

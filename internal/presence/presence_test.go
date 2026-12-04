@@ -475,8 +475,8 @@ func TestPresenceWithoutSessionStartsGrace(t *testing.T) {
 }
 
 // ReceivedLive stays proof of life: with no session up it starts no grace
-// (M2: a buddy reachable only over the mesh), so only the heartbeat timeout
-// shows the buddy offline.
+// (a buddy reachable only over the mesh), so only the timeout shows the
+// buddy offline, and for a body heard live that is the mesh timeout.
 func TestLivePresenceWithoutSessionStartsNoGrace(t *testing.T) {
 	h := newHarness(t, nil)
 	h.must(h.tr.AddBuddy(alice))
@@ -485,13 +485,92 @@ func TestLivePresenceWithoutSessionStartsNoGrace(t *testing.T) {
 	}
 	h.settle()
 	wantTransition(t, h.transitions(), Offline, Online, ReasonPresence)
-	if h.status(alice).InGrace {
-		t.Fatal("ReceivedLive started a grace")
+	if s := h.status(alice); s.InGrace || !s.LiveHeard.Equal(h.clk.Now()) {
+		t.Fatalf("after ReceivedLive: %+v", s)
 	}
-	h.run(DefaultBuddyTimeout-10*time.Second, 10*time.Second)
+	h.run(DefaultMeshTimeout-time.Minute, time.Minute)
 	h.wantNoTransitions()
-	h.advance(10 * time.Second)
+	h.advance(time.Minute)
 	wantTransition(t, h.transitions(), Online, Offline, ReasonTimeout)
+	if s := h.status(alice); !s.LiveHeard.IsZero() {
+		t.Fatalf("offline but still heard live: %+v", s)
+	}
+}
+
+// A buddy heard live (a mesh beacon) stays present for the mesh timeout
+// whatever their sessions do: their last session going down starts no
+// grace, and neither does a PRESENCE through Received with none up.
+// Afterwards the IP rules apply again.
+func TestLivePresenceOutlastsSessions(t *testing.T) {
+	h := newHarness(t, nil)
+	h.online(alice)
+	peer := "peer-" + alice.KeyID()
+	h.advance(time.Minute)
+	if err := h.tr.ReceivedLive(alice, Stamp{Time: frame.Timestamp(h.clk.Now())}, &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_ONLINE}); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.must(h.tr.SessionDown(alice, peer))
+	if h.status(alice).InGrace {
+		t.Fatal("session down started a grace while heard on the mesh")
+	}
+	h.advance(10 * time.Minute)
+	if err := h.recv(alice, pb.PresenceState_PRESENCE_STATE_AWAY, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	wantTransition(t, h.transitions(), Online, Away, ReasonPresence)
+	if h.status(alice).InGrace {
+		t.Fatal("a PRESENCE with no session started a grace while heard on the mesh")
+	}
+	// The mesh timeout runs from the beacon, not the later PRESENCE.
+	h.run(DefaultMeshTimeout-11*time.Minute, time.Minute)
+	h.wantNoTransitions()
+	h.advance(time.Minute)
+	wantTransition(t, h.transitions(), Away, Offline, ReasonTimeout)
+
+	// Back on IP only: a session going down starts the grace again.
+	h.must(h.tr.SessionUp(alice, peer))
+	if err := h.recv(alice, pb.PresenceState_PRESENCE_STATE_ONLINE, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.transitions()
+	h.must(h.tr.SessionDown(alice, peer))
+	if !h.status(alice).InGrace {
+		t.Fatal("no grace after the mesh timeout")
+	}
+	h.run(DefaultGrace, 10*time.Second)
+	wantTransition(t, h.transitions(), Online, Offline, ReasonDoorClose)
+}
+
+// A live body that an IP PRESENCE overtook is stale, so its contents are
+// ignored, but it still proves the buddy is there.
+func TestStaleLivePresenceIsStillProofOfLife(t *testing.T) {
+	h := newHarness(t, nil)
+	h.online(alice)
+	old := Stamp{Time: frame.Timestamp(h.clk.Now()) - 30}
+	h.must(h.tr.SessionDown(alice, "peer-"+alice.KeyID()))
+	if !h.status(alice).InGrace {
+		t.Fatal("no grace")
+	}
+	err := h.tr.ReceivedLive(alice, old, &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_AWAY})
+	if !errors.Is(err, ErrStale) {
+		t.Fatalf("stale live body: %v", err)
+	}
+	h.settle()
+	if s := h.status(alice); s.InGrace || s.State != Online || s.LiveHeard.IsZero() {
+		t.Fatalf("after a stale live body: %+v", s)
+	}
+	h.run(DefaultGrace+time.Minute, 10*time.Second)
+	h.wantNoTransitions()
+	// A sign-off heard live ends it at once.
+	if err := h.tr.ReceivedLive(alice, h.stamp(), &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_OFFLINE}); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	wantTransition(t, h.transitions(), Online, Offline, ReasonSignedOff)
+	if s := h.status(alice); !s.LiveHeard.IsZero() || s.InGrace {
+		t.Fatalf("after a live sign-off: %+v", s)
+	}
 }
 
 // SessionPeers lists every accepted buddy with the sessions presence has
@@ -544,8 +623,10 @@ func TestLivePresenceDuringGraceCancelsIt(t *testing.T) {
 	}
 	h.run(5*time.Minute, 10*time.Second)
 	h.wantNoTransitions()
-	// The heartbeat timeout still applies.
-	h.run(DefaultBuddyTimeout-5*time.Minute, 10*time.Second)
+	// The timeout still applies: the mesh one, from the live body.
+	h.run(DefaultMeshTimeout-5*time.Minute-10*time.Second, 10*time.Second)
+	h.wantNoTransitions()
+	h.advance(10 * time.Second)
 	wantTransition(t, h.transitions(), Online, Offline, ReasonTimeout)
 }
 
