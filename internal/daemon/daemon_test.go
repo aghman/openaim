@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,8 +196,15 @@ func TestLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AcquireLock(path); !errors.Is(err, ErrLocked) {
+	// On Windows an open file can't be removed: release it before the temp
+	// dir goes, even when the test fails part way.
+	t.Cleanup(func() { l.Release() })
+	if _, err := AcquireLock(path); !errors.Is(err, ErrLocked) || !strings.Contains(err.Error(), fmt.Sprintf("(pid %d)", os.Getpid())) {
 		t.Fatalf("second lock: %v", err)
+	}
+	// The pid stays readable while the lock is held, on every platform.
+	if b, err := os.ReadFile(path); err != nil || strings.TrimSpace(string(b)) != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("pidfile while locked: %q %v", b, err)
 	}
 	if held, pid, err := LockHeld(path); !held || pid != os.Getpid() || err != nil {
 		t.Fatalf("LockHeld while locked: %v, pid %d, %v", held, pid, err)

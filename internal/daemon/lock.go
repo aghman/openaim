@@ -13,7 +13,10 @@ var ErrLocked = errors.New("daemon: data dir is in use by another openaimd")
 
 // Lock is an exclusive hold on a data directory. It is an OS file lock on the
 // pidfile, so the kernel drops it when the process dies: a pidfile left by a
-// crash is stale by construction and is simply taken over.
+// crash is stale by construction and is simply taken over. The pid text in
+// the file stays readable by anyone while the lock is held: flock on Unix is
+// advisory, and on Windows, where locks are mandatory, the locked byte lies
+// far past the text (lock_windows.go).
 type Lock struct {
 	f *os.File
 }
