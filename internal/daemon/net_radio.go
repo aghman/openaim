@@ -13,8 +13,10 @@ import (
 	"github.com/aghman/openaim/internal/airtime"
 	"github.com/aghman/openaim/internal/frame"
 	"github.com/aghman/openaim/internal/metrics"
+	"github.com/aghman/openaim/internal/presence"
 	"github.com/aghman/openaim/internal/router"
 	"github.com/aghman/openaim/internal/transport/mesh"
+	pb "github.com/aghman/openaim/internal/wirepb"
 )
 
 // The Meshtastic radio (design §6.2, docs/mesh.md): the daemon keeps one
@@ -104,7 +106,7 @@ type radioState struct {
 	o   RadioOptions
 	log *slog.Logger
 
-	framesIn, framesOut, sendFailures, ipOnlyDropped, beaconsHeld atomic.Uint64
+	framesIn, framesOut, sendFailures, ipOnlyDropped atomic.Uint64
 
 	mu        sync.Mutex
 	radio     *mesh.Radio // nil while down
@@ -404,9 +406,14 @@ func (rs *radioState) up(ctx context.Context, r *mesh.Radio) {
 		rs.log.Warn("flushing queues for the radio", "err", err)
 	}
 	if newNode {
-		// Our REACH names the node now (reachBody).
+		// Our PRESENCE (and so our beacons) and our REACH (reachBody)
+		// name the node now.
+		if err := rs.s.pres.SetMeshNode(r.MyNodeNum()); err != nil && !errors.Is(err, presence.ErrClosed) {
+			rs.log.Warn("advertising our radio's node", "err", err)
+		}
 		rs.s.announceSoon()
 	}
+	rs.s.n.setBeaconSink(BeaconSinkFunc(rs.sendBeacon))
 }
 
 // identities are what the radio's node name mustn't contain.
@@ -476,6 +483,7 @@ func (rs *radioState) down(r *mesh.Radio) {
 	}
 	rs.dropped += r.DroppedFrames.Load()
 	rs.mu.Unlock()
+	rs.s.n.setBeaconSink(nil) // until it is back
 	if rs.s.ctx.Err() != nil {
 		return
 	}
@@ -501,13 +509,9 @@ func (rs *radioState) inbound(r *mesh.Radio) {
 		if len(b) > 0 && b[0]>>5 == frame.Version {
 			switch frame.Kind(b[0] & 0x1F) {
 			case frame.KindBeacon:
-				// TODO(openaim-2zy.4): presence beacons. Hand the frame to
-				// the beacon receiver here (handleBeaconFrame). A beacon is
-				// authenticated by the buddy's presence and beacon keys,
-				// and its my_mesh_node feeds ReachTable.UpdateMesh
-				// (FromPresence, MeshHintFromPresence) like a PRESENCE
-				// body's (receiveControl).
-				rs.beaconsHeld.Add(1)
+				// Authenticated by the buddy's presence and beacon keys;
+				// counted in openaim_beacons_received_total.
+				_ = rs.s.n.handleBeaconFrame(b, rs.s.n.now())
 				continue
 			case frame.KindDataIP, frame.KindFirstContactIP:
 				// IP-layout frames never travel on the mesh (design §8.3).
@@ -521,18 +525,49 @@ func (rs *radioState) inbound(r *mesh.Radio) {
 	}
 }
 
-// TODO(openaim-2zy.4): the beacon scheduler's sink. A beacon goes through
-// the governor as airtime.Presence, keyed so a newer beacon supersedes a
-// queued one, and out by Radio.Broadcast, along the lines of:
-//
-//	rs.governor().Enqueue(airtime.Item{Class: airtime.Presence, Key: "beacon", Size: len(b),
-//		StaleAfter: ..., Send: func(ctx context.Context) error {
-//			r := rs.current()
-//			if r == nil {
-//				return errNoRadio
-//			}
-//			return rs.sent(r.Broadcast(ctx, b))
-//		}})
+// beaconStaleAfter drops a beacon that waited this long for airtime: the
+// presence it carries is old news by then, and the next one replaces it.
+const beaconStaleAfter = 5 * time.Minute
+
+// sendBeacon is the beacon scheduler's sink while the radio is connected
+// (setBeaconSink in up): the governor releases it as airtime.Presence,
+// after IMs and ACKs, keyed so a newer beacon takes a queued one's place,
+// and it goes out by Radio.Broadcast. It waits while ctx lasts; a beacon
+// still waiting for airtime then stays queued and returns nil.
+func (rs *radioState) sendBeacon(ctx context.Context, b []byte) error {
+	g := rs.governor()
+	if g == nil {
+		return errNoRadio
+	}
+	b = append([]byte(nil), b...)
+	t := g.Enqueue(airtime.Item{Class: airtime.Presence, Key: "beacon", Size: len(b), StaleAfter: beaconStaleAfter,
+		Send: func(sctx context.Context) error {
+			r := rs.current()
+			if r == nil {
+				return errNoRadio
+			}
+			return rs.sent(r.Broadcast(sctx, b))
+		}})
+	select {
+	case <-t.Done():
+		return t.Err()
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// beaconMeshHint records the node number from a buddy's authenticated
+// beacon heard at at, as a PRESENCE body's (MeshHintFromPresence). The
+// beacon's own timestamp isn't passed on, so the hint is ordered by when
+// it was heard: a beacon is the newest from its buddy (the receiver drops
+// older ones), so that is close.
+func (s *netState) beaconMeshHint(buddyID int64, node uint32, at time.Time) {
+	in := frame.Inner{Type: frame.Presence, Time: frame.Timestamp(at)}
+	h := router.MeshHintFromPresence(&pb.Presence{MyMeshNode: node}, in, 0)
+	if err := s.rch.UpdateMesh(buddyID, router.FromPresence, h, at); err != nil && !errors.Is(err, router.ErrStaleHint) {
+		s.log.Debug("mesh hint from a beacon", "err", err)
+	}
+}
 
 // ---- status and metrics
 
@@ -620,7 +655,6 @@ func (rs *radioState) registerMetrics(r *metrics.Registry) {
 	r.CounterFunc("openaim_mesh_send_failures_total", "Frames the radio refused, or the link failed to take.", rs.sendFailures.Load)
 	r.CounterFunc("openaim_mesh_ip_frames_dropped_total", "IP-layout frames received on the mesh, where they never belong (dropped).",
 		rs.ipOnlyDropped.Load)
-	r.CounterFunc("openaim_mesh_beacons_ignored_total", "BEACON frames received while beacons aren't handled yet.", rs.beaconsHeld.Load)
 }
 
 // nodeID is a node number as Meshtastic shows it: !a1b2c3d4.

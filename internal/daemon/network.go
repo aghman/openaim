@@ -414,6 +414,10 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	go s.lookupLoop()
 	go s.maintenanceLoop()
 	if s.radio != nil {
+		// Beacons carry our radio's node, and teach us buddies' (the sink
+		// is attached while the radio is connected: radioState.up).
+		n.setBeaconMeshNode(s.radio.myNode)
+		n.setBeaconMeshHint(s.beaconMeshHint)
 		s.wg.Add(1)
 		go s.radio.run(s.ctx)
 	}

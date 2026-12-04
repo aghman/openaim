@@ -54,7 +54,7 @@ type Label struct {
 const (
 	LabelKind      = "kind"      // frame kind
 	LabelTransport = "transport" // ip, mesh, local
-	LabelRoute     = "route"     // direct, relay, none
+	LabelRoute     = "route"     // direct, relay, mesh, none
 	LabelResult    = "result"    // the outcome of an operation
 )
 
@@ -64,7 +64,7 @@ var (
 	Transport = Label{LabelTransport, []string{"ip", "mesh", "local"}}
 	// Route is how a buddy was reached: a direct connection, a relay
 	// circuit, or no known route. Mesh and mailbox routes come in M2/M3.
-	Route = Label{LabelRoute, []string{"direct", "relay", "none"}}
+	Route = Label{LabelRoute, []string{"direct", "relay", "mesh", "none"}}
 )
 
 // Result is the result label with the given values.
