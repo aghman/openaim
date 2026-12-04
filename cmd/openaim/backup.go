@@ -28,7 +28,8 @@ backup that has it (the one openaimd init wrote) with --from OLD. OLD opens
 with --from-passphrase-file, else the new backup's passphrase. Without --from
 the new backup has no recovery key: keep the one that does.
 
-The file is written with mode 0600, atomically. An existing file is not
+The file is written atomically and readable only by you (mode 0600; on
+Windows, an ACL that admits only your account). An existing file is not
 overwritten unless --force is given. --show-phrase also prints the 24-word
 recovery phrase. The file may also be given as the argument after "export".
 `,
@@ -199,22 +200,19 @@ func (cl *cli) backupPassphrase(file string) ([]byte, error) {
 	return p, nil
 }
 
-// writePrivateFile writes data to path with mode 0600, atomically: a
-// temporary file in the same directory is synced and then moved into place.
+// writePrivateFile writes data to path, readable only by us (see
+// createPrivateTemp), atomically: a temporary file in the same directory is
+// synced and then moved into place, keeping its permissions.
 // Without force it never replaces an existing file, even one created while
 // we were writing.
 func writePrivateFile(path string, data []byte, force bool) error {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp*")
+	f, err := createPrivateTemp(dir, "."+filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp) // no-op after a rename; drops the extra link otherwise
-	if err := f.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		f.Close()
-		return err
-	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
