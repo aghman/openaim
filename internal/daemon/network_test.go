@@ -611,8 +611,13 @@ func TestNetworkSessionDownDropped(t *testing.T) {
 	drops := a.net.sess.Stats().EventDrops
 	ia := a.mark()
 	start := time.Now()
-	b.net.sess.Close() // no OFFLINE presence goes out
+	// b's node goes before its sessions (no OFFLINE presence goes out
+	// either way). With only b's sessions closed and its host still up, a,
+	// which keeps b, redials it at once, and the stream opens (its protocol
+	// is negotiated lazily) before it fails: a's loop would take a real Up
+	// and Down for b after the release.
 	b.net.node.Close()
+	b.net.sess.Close()
 	waitUntil(t, "a's session with b down", func() bool {
 		ps, ok := a.net.sess.Peer(bPeer)
 		return !ok || !ps.Up
@@ -620,6 +625,9 @@ func TestNetworkSessionDownDropped(t *testing.T) {
 	if d := a.net.sess.Stats().EventDrops; d == drops {
 		t.Fatal("b's Down was not dropped")
 	}
+	mu.Lock()
+	released := len(seen)
+	mu.Unlock()
 	releaseOnce.Do(func() { close(release) })
 
 	i := a.waitEvent(ia, "bob offline", presenceOf(bKey, Offline))
@@ -632,7 +640,11 @@ func TestNetworkSessionDownDropped(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if slices.ContainsFunc(seen, func(e ip.SessionEvent) bool { return e.Peer == bPeer && !e.Up }) {
+	// The first event for b the loop takes after the release, if any, is
+	// not a Down: the dropped one wasn't delivered after all. A Down after
+	// an Up is a later session's, and no matter.
+	after := seen[released:]
+	if i := slices.IndexFunc(after, func(e ip.SessionEvent) bool { return e.Peer == bPeer }); i >= 0 && !after[i].Up {
 		t.Fatal("a's loop took b's Down: nothing was resynced")
 	}
 	// The reach table was resynced too: no live route to b.
