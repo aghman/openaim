@@ -33,12 +33,9 @@ jobs:
           python3 -I spec/vectors/verify_v1.py spec/vectors/v1.json
           python3 -I spec/vectors/verify_rendezvous_v1.py spec/vectors/rendezvous_v1.json
 
-  # Windows: report-only until the Unix-only permission tests are split
-  # (openaim-nxb.61). The named-pipe API and data-dir ACL code has no other
-  # place to run.
+  # Windows: the named-pipe API and data-dir ACL code only runs here.
   windows:
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
