@@ -359,6 +359,11 @@ type Peer struct {
 	// PresenceKeys); nil if none.
 	PrevPresenceKey   []byte
 	PrevPresenceUntil time.Time
+	// BeaconKey is the beacon key that came with PresenceKey in the same
+	// BUDDY_ACCEPT (spec/wire.md §12.4), and PrevBeaconKey the one that came
+	// with PrevPresenceKey; nil when that accept carried none.
+	BeaconKey     []byte
+	PrevBeaconKey []byte
 }
 
 // PresenceKeys are the buddy's presence keys to try on their beacons at
@@ -375,12 +380,35 @@ func (p Peer) PresenceKeys(now time.Time) [][]byte {
 	return ks
 }
 
+// BeaconKeys are the buddy's (presence key, beacon key) pairs to try on
+// their beacons at now, in PresenceKeys order. A presence key that came
+// without a beacon key is left out: none of the beacons under it can be
+// verified (spec/wire.md §12.6).
+func (p Peer) BeaconKeys(now time.Time) []frame.BeaconKeys {
+	var ks []frame.BeaconKeys
+	add := func(pk, bk []byte) {
+		if len(pk) == 32 && len(bk) == 32 {
+			k := frame.BeaconKeys{Presence: pk}
+			copy(k.Verify[:], bk)
+			ks = append(ks, k)
+		}
+	}
+	add(p.PresenceKey, p.BeaconKey)
+	if now.Before(p.PrevPresenceUntil) {
+		add(p.PrevPresenceKey, p.PrevBeaconKey)
+	}
+	return ks
+}
+
 // PeerUpdate changes parts of a buddy's Peer row. Nil fields are kept.
 type PeerUpdate struct {
 	DisplayName *string
-	// PresenceKey replaces the held one. If it differs, the old one is kept
-	// as the previous key until at + PresenceOverlap.
+	// PresenceKey replaces the held one, and BeaconKey (which may be nil)
+	// the beacon key with it: they came together and are kept as a pair.
+	// If the presence key differs, the old pair is kept as the previous one
+	// until at + PresenceOverlap. BeaconKey is ignored without PresenceKey.
 	PresenceKey     []byte
+	BeaconKey       []byte
 	PresenceOverlap time.Duration
 	// Reach replaces the held REACH only if it has a higher seq (or none is
 	// held). The caller has checked it hasn't expired.
@@ -391,14 +419,14 @@ type PeerUpdate struct {
 	AcceptedAt   time.Time // zero keeps it
 }
 
-const peerCols = "buddy_id, display_name, presence_key, reach, reach_seq, reach_expires, caps, accepted_at, updated_at, prev_presence_key, prev_presence_until"
+const peerCols = "buddy_id, display_name, presence_key, reach, reach_seq, reach_expires, caps, accepted_at, updated_at, prev_presence_key, prev_presence_until, beacon_key, prev_beacon_key"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
 	var seq, expires, accepted, prevUntil sql.NullInt64
 	var updated int64
 	if err := row.Scan(&p.BuddyID, &p.DisplayName, &p.PresenceKey, &p.Reach, &seq, &expires, &p.Caps, &accepted, &updated,
-		&p.PrevPresenceKey, &prevUntil); err != nil {
+		&p.PrevPresenceKey, &prevUntil, &p.BeaconKey, &p.PrevBeaconKey); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return p, ErrNotFound
 		}
@@ -426,6 +454,9 @@ func (s *Store) UpdatePeer(ctx context.Context, id int64, u PeerUpdate, at time.
 	if u.PresenceKey != nil && len(u.PresenceKey) != 32 {
 		return false, fmt.Errorf("store: presence key of %d bytes", len(u.PresenceKey))
 	}
+	if u.BeaconKey != nil && len(u.BeaconKey) != 32 {
+		return false, fmt.Errorf("store: beacon key of %d bytes", len(u.BeaconKey))
+	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		p, err := scanPeer(tx.QueryRowContext(ctx, "SELECT "+peerCols+" FROM buddy_peer WHERE buddy_id = ?", id))
 		if errors.Is(err, ErrNotFound) {
@@ -438,12 +469,12 @@ func (s *Store) UpdatePeer(ctx context.Context, id int64, u PeerUpdate, at time.
 		}
 		if u.PresenceKey != nil {
 			if p.PresenceKey != nil && !bytes.Equal(p.PresenceKey, u.PresenceKey) {
-				p.PrevPresenceKey, p.PrevPresenceUntil = p.PresenceKey, at.Add(u.PresenceOverlap)
+				p.PrevPresenceKey, p.PrevBeaconKey, p.PrevPresenceUntil = p.PresenceKey, p.BeaconKey, at.Add(u.PresenceOverlap)
 			}
-			p.PresenceKey = u.PresenceKey
+			p.PresenceKey, p.BeaconKey = u.PresenceKey, u.BeaconKey
 		}
 		if p.PrevPresenceKey != nil && !at.Before(p.PrevPresenceUntil) {
-			p.PrevPresenceKey, p.PrevPresenceUntil = nil, time.Time{} // the overlap is over
+			p.PrevPresenceKey, p.PrevBeaconKey, p.PrevPresenceUntil = nil, nil, time.Time{} // the overlap is over
 		}
 		if u.Reach != nil && (p.Reach == nil || u.ReachSeq > p.ReachSeq) {
 			p.Reach, p.ReachSeq, p.ReachExpires = u.Reach, u.ReachSeq, u.ReachExpires
@@ -467,12 +498,14 @@ func (s *Store) UpdatePeer(ctx context.Context, id int64, u PeerUpdate, at time.
 			accepted = sql.NullInt64{Int64: p.AcceptedAt.UnixMilli(), Valid: true}
 		}
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO buddy_peer (`+peerCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO buddy_peer (`+peerCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (buddy_id) DO UPDATE SET display_name = excluded.display_name, presence_key = excluded.presence_key,
 			   reach = excluded.reach, reach_seq = excluded.reach_seq, reach_expires = excluded.reach_expires,
 			   caps = excluded.caps, accepted_at = excluded.accepted_at, updated_at = excluded.updated_at,
-			   prev_presence_key = excluded.prev_presence_key, prev_presence_until = excluded.prev_presence_until`,
-			id, p.DisplayName, p.PresenceKey, p.Reach, seq, expires, p.Caps, accepted, at.UnixMilli(), p.PrevPresenceKey, prevUntil)
+			   prev_presence_key = excluded.prev_presence_key, prev_presence_until = excluded.prev_presence_until,
+			   beacon_key = excluded.beacon_key, prev_beacon_key = excluded.prev_beacon_key`,
+			id, p.DisplayName, p.PresenceKey, p.Reach, seq, expires, p.Caps, accepted, at.UnixMilli(), p.PrevPresenceKey, prevUntil,
+			p.BeaconKey, p.PrevBeaconKey)
 		return err
 	})
 	return reachTaken, err

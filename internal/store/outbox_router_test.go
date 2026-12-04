@@ -54,7 +54,7 @@ func TestRecordSend(t *testing.T) {
 
 // Migration 0008 lets sent_route say 'mesh' and keeps the routes already
 // recorded. Running it again on a version-7 schema stands in for an
-// upgrade.
+// upgrade; the later migrations are undone first so they apply again.
 func TestMeshRouteMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	s := open(t, path)
@@ -67,12 +67,19 @@ func TestMeshRouteMigration(t *testing.T) {
 	if err := s.RecordSend(ctx, relayed.ID, testNow, testNow, RouteRelay); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, "PRAGMA user_version = 7"); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{
+		"DROP TABLE beacon_newest", // 0009
+		"ALTER TABLE buddy_peer DROP COLUMN beacon_key",
+		"ALTER TABLE buddy_peer DROP COLUMN prev_beacon_key",
+		"PRAGMA user_version = 7",
+	} {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s.Close()
 	s = open(t, path)
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 8 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 9 {
 		t.Fatalf("schema version %d, %v", v, err)
 	}
 	if o, err := s.Outgoing(ctx, relayed.ID); err != nil || o.SentRoute != RouteRelay {
