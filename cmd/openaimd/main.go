@@ -14,6 +14,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -37,6 +38,7 @@ import (
 	"github.com/aghman/openaim/internal/metrics"
 	"github.com/aghman/openaim/internal/prompt"
 	"github.com/aghman/openaim/internal/transport/ip"
+	"github.com/aghman/openaim/internal/transport/mesh"
 )
 
 // EnvPassphrase supplies the keystore passphrase non-interactively.
@@ -289,6 +291,11 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 		"passphrase-hashing (Argon2id) costs than this version's defaults (by default it is re-sealed at unlock)")
 	metricsListen := fs.String("metrics-listen", "", "serve local metrics in the Prometheus text format at http://ADDR/metrics "+
 		"(host:port, e.g. 127.0.0.1:9464); loopback only unless --public (default: not served)")
+	radio := fs.String("radio", "", "Meshtastic radio to send and receive over: a serial device (/dev/ttyUSB0, COM3) "+
+		"or tcp:HOST[:PORT] (default: none; see docs/mesh.md)")
+	radioPSK := fs.String("radio-channel-psk", "", "base64 PSK (16 or 32 bytes) for the OpenAIM channel when the daemon "+
+		"creates it on the radio; only radios with the same key hear each other's broadcasts (default: the shared "+
+		"OpenAIM key, see docs/mesh.md)")
 	var listen []string
 	fs.Func("listen", "multiaddr to listen on; repeat for each (default: TCP and QUIC on random ports, all interfaces)", func(s string) error {
 		listen = append(listen, s)
@@ -334,10 +341,30 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 	if *fcRate <= 0 || *fcBurst <= 0 {
 		return errors.New("--first-contact-rate and --first-contact-burst must be positive")
 	}
+	var radioOpts *daemon.RadioOptions
+	if *radio != "" {
+		if _, err := mesh.ParseSpec(*radio); err != nil {
+			return fmt.Errorf("--radio: %w", err)
+		}
+		radioOpts = &daemon.RadioOptions{Spec: *radio}
+		if *radioPSK != "" {
+			psk, err := base64.StdEncoding.DecodeString(*radioPSK)
+			if err == nil {
+				err = daemon.CheckChannelPSK(psk)
+			}
+			if err != nil {
+				return fmt.Errorf("--radio-channel-psk: %w", err)
+			}
+			radioOpts.ChannelPSK = psk
+		}
+	} else if *radioPSK != "" {
+		fmt.Fprintln(e.stderr, "openaimd run: --radio-channel-psk needs --radio")
+		return errUsage
+	}
 	var network *daemon.NetworkOptions
 	switch {
-	case *offline && (*public || len(listen) > 0 || *natPortMap):
-		fmt.Fprintln(e.stderr, "openaimd run: --offline takes no network flags")
+	case *offline && (*public || len(listen) > 0 || *natPortMap || radioOpts != nil):
+		fmt.Fprintln(e.stderr, "openaimd run: --offline takes no network flags (--radio included)")
 		return errUsage
 	case !*offline:
 		for _, l := range listen {
@@ -353,7 +380,7 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 			// Others list a relay by its address: keep the port stable.
 			listen = ip.DefaultListen(4001)
 		}
-		network = &daemon.NetworkOptions{Listen: listen, Public: *public, NATPortMap: *natPortMap}
+		network = &daemon.NetworkOptions{Listen: listen, Public: *public, NATPortMap: *natPortMap, Radio: radioOpts}
 	}
 	err = api.Run(ctx, api.Config{
 		Config: daemon.Config{

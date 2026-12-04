@@ -310,6 +310,22 @@ func TestRunNetworkFlags(t *testing.T) {
 	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--offline", "--public"); r.code != 2 {
 		t.Fatalf("--offline --public: %+v", r)
 	}
+	// The radio needs the network, and a valid spec and PSK.
+	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--offline", "--radio", "/dev/ttyUSB0"); r.code != 2 ||
+		!strings.Contains(r.stderr, "--radio") {
+		t.Fatalf("--offline --radio: %+v", r)
+	}
+	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--radio-channel-psk", "AAAAAAAAAAAAAAAAAAAAAA=="); r.code != 2 ||
+		!strings.Contains(r.stderr, "needs --radio") {
+		t.Fatalf("--radio-channel-psk alone: %+v", r)
+	}
+	for _, bad := range [][]string{{"--radio", "tcp:"}, {"--radio", "/dev/ttyUSB0", "--radio-channel-psk", "AAAA"},
+		{"--radio", "/dev/ttyUSB0", "--radio-channel-psk", "not base64!"}} {
+		args := append([]string{"run", "--data-dir", dir}, bad...)
+		if r := runCmd(ctx, "", vars, args...); r.code != 1 || !strings.Contains(r.stderr, bad[len(bad)-2]) {
+			t.Fatalf("%v: %+v", bad, r)
+		}
+	}
 	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--listen", "not an addr"); r.code != 1 || !strings.Contains(r.stderr, "--listen") {
 		t.Fatalf("bad --listen: %+v", r)
 	}
