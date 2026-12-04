@@ -117,6 +117,9 @@ func (s *netState) presenceEventLoop() {
 				s.sendLater(id, k, &pb.ProfileReq{AwayMsg: true})
 			}
 		case e.Own != nil:
+			if f, t := e.Own.From, e.Own.To; f.State != t.State || f.Idle != t.Idle || f.AwayRev != t.AwayRev || f.MeshNode != t.MeshNode {
+				s.n.bcn.ownChanged() // our beacon says this too
+			}
 			s.ownChanged(*e.Own)
 		}
 	}

@@ -511,7 +511,13 @@ func (n *Node) acceptLocked(ctx context.Context, b store.Buddy) (*pendingAccept,
 // seals it to a buddy once the store gives it a seq: ack requested, in the
 // mesh layout if it fits.
 func (n *Node) acceptSealer(pk []byte) (store.BuddySealFunc, error) {
-	acc := &pb.BuddyAccept{PresenceKey: pk, RecoveryKey: n.recoveryKeyBytes(), DisplayName: n.cfg.DisplayName,
+	// The beacon key goes with the presence key (spec/wire.md §12.4): a
+	// buddy verifies our mesh beacons with it.
+	bk, err := frame.BeaconKey(n.id, pk)
+	if err != nil {
+		return nil, err
+	}
+	acc := &pb.BuddyAccept{PresenceKey: pk, BeaconKey: bk[:], RecoveryKey: n.recoveryKeyBytes(), DisplayName: n.cfg.DisplayName,
 		Reach: n.ourReach(), Caps: caps()}
 	_, raw, err := body.Marshal(acc)
 	if err != nil {
@@ -601,14 +607,20 @@ func (n *Node) receiveAccept(ctx context.Context, k identity.PublicKey, in frame
 		capsRaw, _ = proto.MarshalOptions{Deterministic: true}.Marshal(acc.Caps)
 	}
 	// From an accepted buddy this is an update: after they removed or
-	// blocked someone, it carries their rotated presence key. The old one
-	// is kept for decrypting only, for PresenceKeyOverlap.
-	u := store.PeerUpdate{DisplayName: &name, PresenceKey: acc.GetPresenceKey(), PresenceOverlap: PresenceKeyOverlap,
-		Caps: capsRaw, AcceptedAt: now}
+	// blocked someone, it carries their rotated presence key, with the
+	// beacon key that goes with it. The old pair is kept for opening
+	// beacons only, for PresenceKeyOverlap.
+	var beaconKey []byte
+	if bk := acc.GetBeaconKey(); len(bk) != 0 {
+		beaconKey = bk // body.Unmarshal checked it (spec/wire.md §4.2)
+	}
+	u := store.PeerUpdate{DisplayName: &name, PresenceKey: acc.GetPresenceKey(), BeaconKey: beaconKey,
+		PresenceOverlap: PresenceKeyOverlap, Caps: capsRaw, AcceptedAt: now}
 	if err := n.updatePeer(ctx, b, u, acc.GetReach(), now); err != nil {
 		n.writeMu.Unlock()
 		return err
 	}
+	n.bcn.keysChanged()
 	var reply *pendingAccept
 	if b.State == store.PendingOut {
 		// They accepted our request. Answer once with our own accept, so

@@ -59,6 +59,10 @@ manual re-checks), `openaim_handle_warnings_total{result=moved|unverified}` (war
 `openaim_key_change_warnings_total`: a handle that now names another key, or a request or accept carrying a recovery
 key other than the pinned one. `openaim_presence_key_rotations_total` counts presence key rotations (after removing or
 blocking a buddy), each of which sends the new key to every accepted buddy.
+`openaim_beacons_sent_total{result=ok|error}` counts our mesh presence beacons handed to the mesh, and
+`openaim_beacons_received_total{result}` every inbound BEACON frame: `accepted`, or dropped as `unknown_tag` (no
+buddy's tag), `auth` (AEAD or signature), `replay` (not newer than the last accepted), `stale` (outside the window),
+`malformed`, `ignored` (the buddy is no longer accepted) or `error` (a local failure).
 
 **Delivery and ACKs** (with a network):
 

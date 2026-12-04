@@ -1,6 +1,6 @@
 # Presence state machine (`internal/presence`)
 
-Implements design.md §6.1 and §11.1 for IP. Mesh beacons (§6.2) are M2.
+Implements design.md §6.1 and §11.1 for IP, and takes mesh beacons (§6.2, spec/wire.md §12) as an input.
 
 ## Inputs and outputs
 
@@ -11,7 +11,7 @@ The daemon owns the transports and the crypto. The `Tracker` only sees:
 | `SetBuddies` / `AddBuddy` / `RemoveBuddy` | the accepted set. Every other input naming a buddy outside it returns `ErrNotAccepted` and nothing is sent to them (§5.4). |
 | `SessionUp(buddy, peer)` / `SessionDown(buddy, peer)` | `ip.Sessions` Up/Down events, after the daemon has attributed the peer to a buddy. `SessionPeers()` lists the sessions presence has as up, per buddy. |
 | `Received(buddy, stamp, *Presence)` | an authenticated PRESENCE (after AEAD, window and dedup checks) |
-| `ReceivedLive(buddy, stamp, *Presence)` | the same, for a PRESENCE that is itself proof the buddy is reachable now (M2 mesh beacons; unused until then) |
+| `ReceivedLive(buddy, stamp, *Presence)` | the same, for a PRESENCE that is itself proof the buddy is reachable now: a mesh beacon heard on the radio (see [Mesh beacons](#mesh-beacons)) |
 | `ReceivedAwayMsg(buddy, *AwayMsg)` | the reply to a fetch |
 | `Set` / `SetState` / `SetAwayMessage` / `SetMeshNode` / `Activity` | our own state |
 
@@ -61,7 +61,8 @@ buddy online by itself.
 | PRESENCE ONLINE/AWAY through `Received` with no session up and no grace running | the grace starts (3 min) |
 | a session Up, or a `ReceivedLive` PRESENCE, within the grace | the grace is cancelled. No transition, so a relay reset doesn't flap. |
 | grace expires | OFFLINE, `door-close` |
-| no PRESENCE for 2.5 × 4 min = 10 min | OFFLINE, `heartbeat-timeout` |
+| no PRESENCE for 2.5 × 4 min = 10 min, and no `ReceivedLive` for `MeshTimeout` (75 min) | OFFLINE, `heartbeat-timeout` |
+| last session Down, or a `Received` PRESENCE with none up, within `MeshTimeout` of a `ReceivedLive` | no grace starts: the buddy is still on the mesh |
 | removed from the accepted set | OFFLINE, `removed`, then forgotten |
 
 - **A PRESENCE is not proof of life:** it says what the buddy's state was when they sent it. One that was in
@@ -75,12 +76,14 @@ buddy online by itself.
   going down would; a session coming up within it cancels it. Without that the buddy would be shown online until
   the heartbeat timeout (openaim-nxb.67). The same holds for a PRESENCE that came with no session ever up. A
   grace that is already running is left alone, so later bodies don't push the door close back.
-- **Mesh (M2):** a mesh beacon heard over the radio *is* proof the buddy is there now. The daemon will hand those
-  to `ReceivedLive`, which also cancels a running grace, so a buddy whose IP session went down but who is still
-  on the mesh isn't shown offline. Bodies that came over IP, or that may have been held on the way (a mailbox),
-  go to `Received`. A buddy reachable only over the mesh has no session, but their beacons go to `ReceivedLive`,
-  so no grace ever starts for them; only the heartbeat timeout (beacons as heartbeats) shows them offline. A body
-  through `Received` with no session up (a mailbox, say) starts the grace, as above.
+- **Mesh:** a mesh beacon heard over the radio *is* proof the buddy is there now. The daemon hands those to
+  `ReceivedLive`, which also cancels a running grace, so a buddy whose IP session went down but who is still on the
+  mesh isn't shown offline. Bodies that came over IP, or that may have been held on the way (a mailbox), go to
+  `Received`. Beacons are ~30 minutes apart, so a buddy heard live stays present for `MeshTimeout` (75 minutes: one
+  lost beacon plus jitter) after the last one: in that time their last session going down starts no grace, nor does
+  a `Received` body with no session up, and the timeout waits for it. A beacon saying OFFLINE (a clean sign-off)
+  shows them offline at once. A live body that an IP PRESENCE overtook is stale (its contents are ignored) but still
+  counts as proof of life.
 - **Stale bodies:** a PRESENCE whose `(timestamp, seq)` is not after the last applied one returns `ErrStale`.
   One exception: once a buddy has been OFFLINE for longer than the grace, any stamp is accepted again, so a
   buddy whose clock stepped back recovers. Replays are already stopped by the frame layer's dedup.
@@ -91,7 +94,7 @@ buddy online by itself.
 
 ## Presence key rotation
 
-The presence key (design §5.1) is the symmetric key M2 mesh beacons will be sealed with, shared with every accepted
+The presence key (design §5.1) is the symmetric key mesh beacons are sealed with, shared with every accepted
 buddy. The daemon (`internal/daemon`, not this package) owns it:
 
 - **Made** on the first accept, stored in the database's `meta` table (`presence_key`), and sent in every
@@ -103,8 +106,12 @@ buddy. The daemon (`internal/daemon`, not this package) owns it:
   accepts and retries until each is acked, so an offline buddy gets the key when it comes back. The buddy who left
   gets nothing. If the daemon stops between the two transactions, the mark makes it rotate on the next start.
   Removing a pending or already-blocked buddy doesn't rotate: they don't hold the current key.
-- **Received:** a `BUDDY_ACCEPT` from an accepted buddy replaces the presence key we hold for them
-  (spec/wire.md §11.6). If the key changed, the old one is kept as `prev_presence_key` for `PresenceKeyOverlap`
+- **Beacon key:** every `BUDDY_ACCEPT` also carries the beacon key that goes with the presence key
+  (`frame.BeaconKey(identity, presence key)`, spec/wire.md §12.4). Beacons are signed with it, so a buddy, who holds
+  the shared presence key, can read them but not forge them. It is derived, never stored, on our side.
+- **Received:** a `BUDDY_ACCEPT` from an accepted buddy replaces the presence key we hold for them, with the beacon
+  key that came with it, as a pair (spec/wire.md §11.6). If the key changed, the old pair is kept as
+  `prev_presence_key`/`prev_beacon_key` for `PresenceKeyOverlap`
   (1 hour) and used only to decrypt (`store.Peer.PresenceKeys`). That covers beacons sealed before the rotation
   that are still in flight on the mesh, about two beacon intervals. Senders never seal with the old key again, so
   the overlap gives the removed buddy nothing new.
@@ -112,6 +119,28 @@ buddy. The daemon (`internal/daemon`, not this package) owns it:
   sessions frames arrive in order, so this needs a mesh or mailbox route. It lasts until the next rotation or
   re-accept. A remaining buddy who is offline can't read new beacons until the accept reaches them.
 - **Delivery tokens** (M3) will be revoked at the same point (`revokeDeliveryTokens`, a TODO until they exist).
+
+## Mesh beacons
+
+The daemon (`internal/daemon/beacons.go`) sends and receives BEACON frames (spec/wire.md §12); the radio and the
+airtime governor behind it are attached by the mesh transport.
+
+- **Sending:** a beacon carries our PRESENCE (state, idle minutes, away rev, and our radio's node number when the
+  radio knows it), sealed under our current presence key and signed with its beacon key, with a strictly increasing
+  timestamp. It goes to a `BeaconSink` (the governor: class Presence, key `beacon` so only the newest waits, stale
+  after a few minutes). When: as soon as a sink is attached (startup); on a change of what buddies see (state,
+  idleness, away rev, mesh node), at most one per `BeaconMinGap` (1 min), carrying the state at send time, and none
+  if it ends up as the last beacon said; every `BeaconInterval` ± `BeaconJitter` (30 ± 5 min) while not signed off;
+  one OFFLINE beacon on signing off or a clean shutdown. Nothing is sent with no sink, no presence key, or no
+  accepted buddy.
+- **Receiving:** a tag table of every accepted buddy's (presence key, beacon key) pairs, the previous pair included
+  during its overlap, rebuilt when our day changes, an overlap ends, or a buddy's keys or state change. Blocked and
+  pending buddies have no entries, and delivery re-checks that the buddy is still accepted. The newest timestamp
+  accepted per buddy is kept in the database (`beacon_newest`, one conditional upsert), so replays stay rejected
+  across restarts. An accepted beacon goes to the tracker: `ReceivedLive` if its timestamp is within
+  `BeaconLiveSkew` (10 min) of our clock, else `Received` (an old beacon only says what the state was). A nonzero
+  node number goes to the mesh hint hook (the router's reach table). Every outcome is counted in
+  `openaim_beacons_received_total{result}`; sends in `openaim_beacons_sent_total{result}`.
 
 ## Concurrency
 

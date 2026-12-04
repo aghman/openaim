@@ -123,6 +123,7 @@ type Node struct {
 	sinkV  FrameSink
 
 	net *netState // nil when offline; set once in Open
+	bcn *beacons  // mesh presence beacons (beacons.go); set once in Open
 
 	mu          sync.Mutex // guards pairs, presence and recoveryKey
 	pairs       map[identity.PublicKey]*identity.Pair
@@ -219,6 +220,7 @@ func Open(ctx context.Context, cfg Config) (_ *Node, err error) {
 
 	n.started = n.now()
 	n.met = newNodeMetrics(n)
+	n.bcn = newBeacons(n)
 	n.events = newBus(n.now)
 	n.keyring = router.NewKeyring()
 	n.keyring.Now = n.now
@@ -274,6 +276,7 @@ func Open(ctx context.Context, cfg Config) (_ *Node, err error) {
 // directory.
 func (n *Node) Close() error {
 	n.stopHandleLoop()
+	n.bcn.close() // a sign-off beacon, while the mesh is still attached
 	if n.net != nil {
 		n.SetFrameSink(nil)
 		n.net.close()
@@ -329,6 +332,7 @@ func (n *Node) pair(k identity.PublicKey) (*identity.Pair, error) {
 func (n *Node) trackBuddy(b store.Buddy) error {
 	if b.State == store.Blocked || b.State == store.PendingIn {
 		n.keyring.Remove(b.Key)
+		n.bcn.keysChanged()
 		return nil
 	}
 	p, err := n.pair(b.Key)
@@ -336,11 +340,13 @@ func (n *Node) trackBuddy(b store.Buddy) error {
 		return err
 	}
 	n.keyring.Set(b.Key, frame.NewConvKey(p.Recv))
+	n.bcn.keysChanged()
 	return nil
 }
 
 func (n *Node) untrackBuddy(k identity.PublicKey) {
 	n.keyring.Remove(k)
+	n.bcn.keysChanged()
 	n.mu.Lock()
 	delete(n.pairs, k)
 	n.mu.Unlock()
@@ -474,6 +480,7 @@ func (n *Node) SetPresenceWith(ctx context.Context, o PresenceOptions) (Presence
 	defer n.writeMu.Unlock()
 	n.mu.Lock()
 	p := n.presence
+	old := p
 	if p.State != state {
 		p.Since = n.now()
 	}
@@ -500,6 +507,9 @@ func (n *Node) SetPresenceWith(ctx context.Context, o PresenceOptions) (Presence
 		if err := n.net.pres.Set(presence.State(state), away); err != nil {
 			n.log.Warn("telling buddies our presence", "err", err)
 		}
+	}
+	if old.State != p.State || old.Away != p.Away {
+		n.bcn.ownChanged()
 	}
 	n.events.publish(Event{Kind: EventPresenceChanged, Presence: &p})
 	return p, nil

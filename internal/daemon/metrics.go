@@ -44,6 +44,9 @@ type nodeMetrics struct {
 	handleChecks, handleWarnings metrics.CounterVec
 	keyChanges                   metrics.Counter
 	presenceRotations            metrics.Counter
+
+	// Mesh presence beacons (beacons.go).
+	beaconsIn, beaconsSent metrics.CounterVec
 }
 
 func newNodeMetrics(n *Node) *nodeMetrics {
@@ -74,6 +77,14 @@ func newNodeMetrics(n *Node) *nodeMetrics {
 		"Key-change warnings: a handle now names another key, or a buddy sent a recovery key other than the pinned one.")
 	m.presenceRotations = r.Counter("openaim_presence_key_rotations_total",
 		"Presence key rotations (after a buddy was removed or blocked), each sending the new key to every accepted buddy.")
+
+	m.beaconsIn = r.CounterVec("openaim_beacons_received_total",
+		"Inbound BEACON frames by result: accepted, or why they were dropped (unknown_tag: none of our buddies' "+
+			"tags; auth: failed AEAD or signature; replay: not newer than the last accepted; stale: outside the "+
+			"window; malformed; ignored: the buddy is no longer accepted; error: a local failure).",
+		metrics.Result("accepted", "unknown_tag", "auth", "replay", "stale", "malformed", "ignored", "error"))
+	m.beaconsSent = r.CounterVec("openaim_beacons_sent_total",
+		"Our BEACON frames handed to the mesh, by result.", metrics.Result("ok", "error"))
 
 	fc := func(name, help string, get func(FirstContactStats) uint64) {
 		r.CounterFunc(name, help, func() uint64 { return get(n.FirstContactStats()) })
