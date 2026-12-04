@@ -65,7 +65,8 @@ func IsNotRunning(err error) bool {
 	return status.Code(err) == codes.Unavailable
 }
 
-// DialSocket is a Connector for the daemon API on a Unix socket.
+// DialSocket is a Connector for the daemon API at a socket path: a Unix
+// socket, or on Windows the named pipe behind it (api.Dial).
 func DialSocket(socket string) Connector {
 	return func(ctx context.Context) (Client, error) {
 		if _, err := os.Stat(socket); err != nil {

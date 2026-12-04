@@ -18,7 +18,8 @@ go test ./...
 `openaimd` owns the identity, buddy list and message store and serves the local gRPC API
 ([proto/openaim/api/v1/api.proto](proto/openaim/api/v1/api.proto)) on `openaimd.sock` in its data directory
 (macOS `~/Library/Application Support/openaim`, Linux `$XDG_DATA_HOME/openaim` or `~/.local/share/openaim`,
-Windows `%AppData%\openaim`; override with `--data-dir` or `$OPENAIM_DATA_DIR`).
+Windows `%AppData%\openaim`; override with `--data-dir` or `$OPENAIM_DATA_DIR`). The socket is owner-only: a
+mode-0600 Unix socket, or on Windows a named pipe whose ACL admits only you (`openaimd.sock` then names the pipe).
 
 ```bash
 bin/openaimd init              # create an identity; prints the 24-word recovery phrase once
@@ -62,7 +63,7 @@ bin/openaim away "at class. %n, IM me later"; bin/openaim back
 bin/openaim away                                     # away again with the saved message (back keeps it); --none: no message
 bin/openaim watch --json                             # one event per line until the daemon stops
 bin/openaim watch --json --until message_updated --count 1 --timeout 30s  # wait for one event: exit 0, or 1 on timeout
-bin/openaim backup export --out ~/oa-backup          # encrypted, mode 0600; --show-phrase, --force
+bin/openaim backup export --out ~/oa-backup          # encrypted, owner-only; --show-phrase, --force
 bin/openaim remove Bob; bin/openaim shutdown; bin/openaim version
 bin/openaim shutdown --wait && bin/openaimd run      # --wait returns once the daemon has released the data dir
 ```

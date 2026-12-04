@@ -49,6 +49,10 @@ func listen(path string) (net.Listener, error) {
 	return l, nil
 }
 
+// transportAttrs are log attributes naming the transport behind a socket
+// path, beyond the path itself: none here, the socket is the path.
+func transportAttrs(string) []any { return nil }
+
 func dialContext(ctx context.Context, path string) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", path)

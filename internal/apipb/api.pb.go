@@ -1,10 +1,12 @@
 // The openaimd local client API (design §3, §11).
 //
 // Every frontend (CLI, TUI, GUI) is a client of this one API, served by the
-// daemon over gRPC on a Unix domain socket in its data directory. The socket
-// is mode 0600 inside a 0700 directory: anyone who can connect controls the
-// identity (ExportBackup hands out the seed under a passphrase the caller
-// chooses), so the socket is the security boundary and there is no further
+// daemon over gRPC on a local transport only its user can reach: on Unix a
+// domain socket in its data directory, mode 0600 inside a 0700 directory; on
+// Windows a named pipe whose DACL admits only that user (a placeholder file
+// at the socket path names it). Anyone who can connect controls the identity
+// (ExportBackup hands out the seed under a passphrase the caller chooses), so
+// the transport is the security boundary and there is no further
 // authentication.
 //
 // This is a local API, not a wire format. It lives in its own proto package

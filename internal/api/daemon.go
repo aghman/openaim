@@ -1,5 +1,6 @@
 // Package api serves the openaimd local client API (proto/openaim/api/v1)
-// over gRPC on a Unix socket, and runs the daemon's lifecycle around a
+// over gRPC on an owner-only local transport (a Unix socket, or a named pipe
+// on Windows; see socket.go), and runs the daemon's lifecycle around a
 // daemon.Node: open, listen, serve, and shut down cleanly on a signal or a
 // Shutdown call.
 package api
@@ -107,7 +108,8 @@ func Start(ctx context.Context, cfg Config) (*Daemon, error) {
 		}
 		d.shutdown()
 	}()
-	log.Info("openaimd serving", "socket", sock, "version", daemon.BuildVersion(), "key_id", n.Identity().KeyID())
+	attrs := append([]any{"socket", sock}, transportAttrs(sock)...)
+	log.Info("openaimd serving", append(attrs, "version", daemon.BuildVersion(), "key_id", n.Identity().KeyID())...)
 	return d, nil
 }
 

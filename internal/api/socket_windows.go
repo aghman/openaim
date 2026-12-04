@@ -37,9 +37,10 @@ import (
 //     pipe squatted by someone else while no daemon runs is refused. Clients
 //     connect at the anonymous impersonation level, so a squatter couldn't
 //     impersonate them either.
-//   - A placeholder file at the socket path (mode 0600, holding the pipe
-//     name) exists while the daemon serves and is removed when it stops, so
-//     callers that check for the socket file before dialing work unchanged.
+//   - A placeholder file at the socket path, holding the pipe name, exists
+//     while the daemon serves and is removed when it stops, so callers that
+//     check for the socket file before dialing work unchanged. It holds no
+//     secret: the pipe's DACL, not the file, keeps other users out.
 
 const pipePrefix = `\\.\pipe\`
 
@@ -151,6 +152,10 @@ func (l *pipeListener) Close() error {
 	})
 	return l.err
 }
+
+// transportAttrs are log attributes naming the transport behind a socket
+// path: the pipe, since the file at the path is only a placeholder.
+func transportAttrs(path string) []any { return []any{"pipe", pipeName(path)} }
 
 func dialContext(ctx context.Context, path string) (net.Conn, error) {
 	name := pipeName(path)
