@@ -2,7 +2,7 @@
 
 This is how the router applies design §7.2 (send policy) and §8.8 (one ACK layer per route), including the mesh
 routes. It also lists the choices the design leaves open. The daemon wiring (a radio behind `MeshSender`, the NodeDB,
-mesh hints from decrypted bodies) is openaim-2zy.9; [network.md](network.md) covers the IP side.
+mesh hints from decrypted bodies) is in [mesh.md](mesh.md); [network.md](network.md) covers the IP side.
 
 ## Where a message goes
 
@@ -26,8 +26,8 @@ take:
    accepted mesh hint: `ReachTable.OnMeshChange`) and `RadioChanged` (the radio came or went).
 
 **IP-layout messages never go on the mesh** (design §8.3). When such a message has no IP route but the buddy has a
-mesh route, the router emits one event with `Waiting: WaitIPOnly` (state unchanged), which the daemon can show as
-"IP-only message, waiting for an IP route".
+mesh route, the router emits one event with `Waiting: WaitIPOnly` (state unchanged). The daemon passes it on as a
+`message_updated` event with `waiting: "ip-only"`, which `openaim watch` and the TUI show.
 
 **One mesh path per attempt.** A message is on one mesh path at a time. If the path changes (for example, the node
 number becomes known while a broadcast awaits its ACK), the new path is used only once the old attempt is over: the

@@ -397,6 +397,12 @@ Each of these was decided while writing this spec and implementing `internal/fra
     receiver a trial decryption per buddy.
   - **Persisting `newest`** (§12.6 step 6) costs one write per accepted beacon. Without it, a restarted receiver can be shown the
     last two days' beacons again, each once, oldest first.
+- **The Meshtastic channel key is public.** OpenAIM frames travel on a Meshtastic channel named `OpenAIM`, and radios exchange
+  broadcasts only when the channel's name and PSK both match. The daemon creates the channel with the PSK
+  `SHA-256("openaim/v1/channel-psk")` (32 B), the same for everyone, so every OpenAIM radio hears the others' broadcasts. The
+  key adds no secrecy and none is claimed: everything in this spec is end-to-end encrypted and authenticated before it reaches
+  the radio, as with Meshtastic's well-known default key. A private PSK (`openaimd run --radio-channel-psk`) only splits a
+  group off the shared channel. Should the spec fix the channel name and PSK as protocol constants? See docs/mesh.md.
 - **Everything here goes to the external crypto review** (design.md §10.4, Q11).
 
 ## 11. `FIRST_CONTACT` frames

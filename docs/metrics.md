@@ -32,7 +32,7 @@ openaimd run --metrics-listen 127.0.0.1:9464     # Prometheus text format at htt
 |-------|--------|
 | `kind` | `data`, `data_ip`, `first_contact`, `first_contact_ip` (from the frame's first byte), `other` |
 | `transport` | `ip`, `mesh`, `local` (frames handed in through `HandleFrame`), `other` |
-| `route` | `direct`, `relay`, `none`. On delivery metrics, the route the message's latest send actually took, as the session reported it right after the send (kept in the outbox, so it survives restarts); for a message whose route wasn't recorded (sent before this was kept), the route now: the session with the buddy's route peer, or the route's addresses. `none` for a message given up on without ever being sent |
+| `route` | `direct`, `relay`, `mesh`, `none`. On delivery metrics, the route the message's latest send actually took (`mesh` for a mesh DM or broadcast), as the session reported it right after the send (kept in the outbox, so it survives restarts); for a message whose route wasn't recorded (sent before this was kept), the route now: the session with the buddy's route peer, or the route's addresses. `none` for a message given up on without ever being sent |
 | `result` | per metric: `ok`/`error`, `ok`/`not_found`/`error`, or a handle check result |
 
 ## Metrics
@@ -91,12 +91,26 @@ buddy's tag), `auth` (AEAD or signature), `replay` (not newer than the last acce
 | `openaim_dht_puts_total{result}`, `openaim_dht_gets_total{result}` | rendezvous record puts and gets to the DHT |
 | `openaim_rendezvous_publishes_total{result}`, `openaim_rendezvous_lookups_total{result}` | records published; buddy lookups |
 
+**Radio and airtime** (with `openaimd run --radio`, docs/mesh.md):
+
+| Metric | Meaning |
+|--------|---------|
+| `openaim_radio_connected` | gauge: 1 while the Meshtastic radio is connected |
+| `openaim_radio_connects_total` | connections to the radio: the first, and every reconnect after a drop or reboot |
+| `openaim_mesh_frames_in_total`, `openaim_mesh_frames_out_total` | OpenAIM frames received from the radio; frames handed to it (DMs and broadcasts, beacons included) |
+| `openaim_mesh_send_failures_total` | frames the radio refused, or the link failed to take |
+| `openaim_mesh_ip_frames_dropped_total` | IP-layout frames heard on the mesh, where they never belong (dropped) |
+| `openaim_airtime_<class>_{sent,failed,stale,superseded,canceled}_total`, `openaim_airtime_<class>_queued` | the airtime governor, per class (`im`, `ack`, `presence`, `profile`, `nearby`); registered when the radio first connects |
+| `openaim_airtime_{budget,used,local_used}_seconds`, `openaim_airtime_busy` | gauges: the hourly budget, airtime counted against it, our own estimate, and whether the channel is too busy for the low classes |
+| `openaim_radio_channel_utilization_percent`, `openaim_radio_air_util_tx_percent`, `openaim_radio_queue_free` | gauges: the radio's own telemetry |
+
+Frames from the radio also count in `openaim_frames_in_total{transport="mesh"}` and the frame-layer metrics above.
+
 **Presence** (`presence.Stats`): `openaim_presence_{sent,send_failures,received,stale,not_accepted,event_drops,
 heartbeats,broadcasts}_total`, and the gauge `openaim_buddies_online`. Also `openaim_uptime_seconds`.
 
 ## Not yet
 
-- Airtime used against the budget, and radio channel utilization (M2, the mesh transport).
 - Gateway forwards, proof-of-work rejects, mailbox deposits and quota rejects (M2/M3).
 - A diagnostics panel in the TUI and the GUI (design §9) showing these; today it's `openaim status --verbose` and
   `openaim metrics`.

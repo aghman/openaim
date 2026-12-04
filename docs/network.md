@@ -108,5 +108,5 @@ timings; `TestNetworkRestart` restarts both daemons with stale addresses and rec
   node (`openaimd run --public`) listed in both `network.json` files.
 - An invite's contact hint names our current peer ID, which changes at the daily rotation (and every restart): an
   invite is good until then. Mailboxes (M3) fix this.
-- Mesh routes: the router has them ([routing.md](routing.md)), but the daemon doesn't yet give it a radio, a NodeDB
-  or mesh hints (openaim-2zy.9). Delivery tokens, gateways and mailboxes are M3.
+- Mesh routes run beside IP with `openaimd run --radio` ([mesh.md](mesh.md)). Falling over from IP to the mesh
+  when an IP send fails, and back, is openaim-2zy.10. Delivery tokens, gateways and mailboxes are M3.

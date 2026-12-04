@@ -83,7 +83,12 @@ for IMs and acks, 15 for the rest.
 router fake needs a one-line adapter. If `router.Timer` became the same alias, one fake would fit both.
 The tests drive a fake clock and wait for the loop to go idle, so nothing depends on timing.
 
+## In the daemon
+
+[mesh.md](mesh.md) has the wiring: one governor per daemon, made at the radio's first connect from its `LoRaConfig`
+(region and preset), fed by `DeviceMetrics` and `QueueStatus`, its metrics registered then. IMs go as `IM`, ACK
+broadcasts as `Ack`, beacons as `Presence` (key `beacon`).
+
 ## Not yet
 
-- Wiring into the daemon and the mesh transport: feeding `Observe` from `DeviceMetrics` and `QueueStatus` events,
-  choosing the region and preset from the radio's `LoRaConfig`, and registering the metrics.
+- `Profile` and `Nearby` traffic: nothing sends it yet.
