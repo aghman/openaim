@@ -67,6 +67,9 @@ the mesh and are dropped.
 
 A packet's Meshtastic `from` is unauthenticated, so **reachability is never learned from it** (design §7.1).
 
+A buddy's message delivered over the radio (not a duplicate, sealed within 10 minutes of our clock) is proof they are
+there now: presence gets it as `HeardLive`, as it gets beacons as `ReceivedLive` (docs/presence.md).
+
 ## Reachability
 
 - **Our node.** Our REACH bodies carry `mesh.node_num` once the radio has first connected (a REACH without it says
@@ -93,8 +96,27 @@ setup warning (`Radio.Warnings`: no region, transmit disabled, licensed mode, no
 downlink, a node name containing the display name). `--verbose` adds the channel slot, telemetry, frame counts and
 the airtime budget. docs/metrics.md lists the metrics.
 
+## Falling over between IP and the mesh
+
+The M2 exit test (`TestNetworkMeshFailover`, internal/daemon/net_failover_test.go; design §14) runs two daemons
+with IP through a loopback relay and radios on one `FakeMesh`, and cuts one side's IP with a connection gater:
+
+- While IP is up every IM goes over IP; the REACH bodies exchanged there tell each side the other's node.
+- When a buddy drops off IP, a send on their IP route fails (after up to the router's `DialTimeout`), IP backs off
+  and the message goes by mesh DM; later ones go straight to the mesh while IP backs off, and IP is tried again
+  each time the backoff ends. Each IM is delivered once, with 30% loss on the air too.
+- The buddy stays shown online past the door-close grace and the heartbeat timeout: their messages over the mesh
+  and their beacons are proof of life.
+- An IM too long for the mesh waits (`waiting: "ip-only"`) and goes over IP once the buddy is reachable there
+  again; from then IMs prefer IP.
+- With the buddy's node unknown, an IM goes by mesh broadcast and is delivered by their broadcast ACK.
+
 ## Not yet
 
-- Falling over from IP to the mesh when an IP send fails, and back (openaim-2zy.10).
+- A buddy who drops off IP with no beacon of theirs heard in the last `MeshTimeout` (a new buddy, say) and says
+  nothing over the mesh before the door-close grace ends is shown offline until their next beacon (up to ~35
+  minutes), though IMs still go both ways by radio. Sending a beacon when our IP sessions all go down would close it.
+- The router isn't woken when the radio first hears a buddy's known node (a NodeInfo, say): a message held for a
+  node not heard recently waits for the next reachability update or IP retry.
 - A config-file setting for the radio.
 - Mesh without the IP network: the radio needs `NetworkOptions` (the router and presence tracker live there).
