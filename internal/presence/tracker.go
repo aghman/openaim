@@ -357,6 +357,9 @@ func (t *Tracker) SessionDown(k identity.PublicKey, peer string) error {
 // door-close grace only while a session with them is up (SessionUp without
 // a later SessionDown). With none up its state is applied and the grace
 // keeps running: only a session coming back, or ReceivedLive, cancels it.
+// With none up and no grace running (the body was delayed past the whole
+// grace, or came some other way), a body showing the buddy online starts
+// the grace, so they are shown offline at its end unless a session comes up.
 func (t *Tracker) Received(k identity.PublicKey, sent Stamp, p *pb.Presence) error {
 	return t.received(k, sent, p, false)
 }
@@ -401,6 +404,13 @@ func (t *Tracker) received(k identity.PublicKey, sent Stamp, p *pb.Presence, liv
 			t.goOfflineLocked(b, now, ReasonSignedOff)
 		}
 		return nil
+	}
+	// Not proof of life, no session up and no grace running (it was
+	// delayed past the whole grace, or no session was ever up): start one,
+	// as a session going down would, or the buddy is shown online until the
+	// heartbeat timeout. A session coming up cancels it.
+	if !live && len(b.peers) == 0 && b.graceUntil.IsZero() {
+		b.graceUntil = now.Add(t.cfg.Grace)
 	}
 	before := b.shown()
 	from := b.state

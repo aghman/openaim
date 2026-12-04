@@ -409,6 +409,91 @@ func TestPresenceInFlightAfterDownKeepsGrace(t *testing.T) {
 	}
 }
 
+// A PRESENCE delayed past the whole grace arrives with no session up and no
+// grace running: it shows the buddy, but starts a grace of its own, so they
+// are shown offline at its end, not at the heartbeat timeout
+// (openaim-nxb.67).
+func TestVeryLatePresenceStartsGrace(t *testing.T) {
+	h := newHarness(t, nil)
+	h.online(alice)
+	h.must(h.tr.SessionDown(alice, "peer-"+alice.KeyID()))
+	h.advance(DefaultGrace)
+	wantTransition(t, h.transitions(), Online, Offline, ReasonDoorClose)
+	h.advance(time.Minute)
+	if err := h.recv(alice, pb.PresenceState_PRESENCE_STATE_AWAY, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	wantTransition(t, h.transitions(), Offline, Away, ReasonPresence)
+	late := h.clk.Now()
+	if s := h.status(alice); !s.InGrace || s.Connected {
+		t.Fatalf("after the late PRESENCE: %+v", s)
+	}
+	// Another one in the grace changes the state but doesn't move its end.
+	h.advance(time.Minute)
+	if err := h.recv(alice, pb.PresenceState_PRESENCE_STATE_ONLINE, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	wantTransition(t, h.transitions(), Away, Online, ReasonPresence)
+	h.advance(DefaultGrace - time.Minute - time.Second)
+	h.wantNoTransitions()
+	h.advance(time.Second)
+	g := wantTransition(t, h.transitions(), Online, Offline, ReasonDoorClose)
+	if !g.DoorClose() || !g.At.Equal(late.Add(DefaultGrace)) {
+		t.Fatalf("door closed at %v, want %v (%+v)", g.At, late.Add(DefaultGrace), g)
+	}
+}
+
+// A PRESENCE with no session ever up starts the grace too; a session coming
+// up within it cancels it, and an OFFLINE one starts nothing.
+func TestPresenceWithoutSessionStartsGrace(t *testing.T) {
+	h := newHarness(t, nil)
+	h.must(h.tr.AddBuddy(alice))
+	if err := h.recv(alice, pb.PresenceState_PRESENCE_STATE_ONLINE, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	wantTransition(t, h.transitions(), Offline, Online, ReasonPresence)
+	if !h.status(alice).InGrace {
+		t.Fatal("no grace after a PRESENCE without a session")
+	}
+	h.advance(time.Minute)
+	h.must(h.tr.SessionUp(alice, "p1"))
+	if s := h.status(alice); s.InGrace || !s.Connected {
+		t.Fatalf("after the session came up: %+v", s)
+	}
+	h.run(DefaultGrace, 10*time.Second)
+	h.wantNoTransitions()
+	h.wantState(alice, Online)
+
+	h.must(h.tr.AddBuddy(bob))
+	if err := h.recv(bob, pb.PresenceState_PRESENCE_STATE_OFFLINE, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.status(bob); s.InGrace || s.State != Offline {
+		t.Fatalf("after an OFFLINE PRESENCE: %+v", s)
+	}
+	h.wantNoTransitions()
+}
+
+// ReceivedLive stays proof of life: with no session up it starts no grace
+// (M2: a buddy reachable only over the mesh), so only the heartbeat timeout
+// shows the buddy offline.
+func TestLivePresenceWithoutSessionStartsNoGrace(t *testing.T) {
+	h := newHarness(t, nil)
+	h.must(h.tr.AddBuddy(alice))
+	if err := h.tr.ReceivedLive(alice, h.stamp(), &pb.Presence{State: pb.PresenceState_PRESENCE_STATE_ONLINE}); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	wantTransition(t, h.transitions(), Offline, Online, ReasonPresence)
+	if h.status(alice).InGrace {
+		t.Fatal("ReceivedLive started a grace")
+	}
+	h.run(DefaultBuddyTimeout-10*time.Second, 10*time.Second)
+	h.wantNoTransitions()
+	h.advance(10 * time.Second)
+	wantTransition(t, h.transitions(), Online, Offline, ReasonTimeout)
+}
+
 // A relay reset with a PRESENCE in the gap still doesn't flap: the session
 // coming back cancels the grace.
 func TestRelayResetWithPresenceInGapDoesNotFlap(t *testing.T) {

@@ -47,6 +47,7 @@ buddy online by itself.
 | PRESENCE ONLINE/AWAY (newer stamp) | state, idle, away rev and mesh node are updated; the heartbeat deadline moves to now + 10 min. A running grace is left alone (see below). |
 | PRESENCE OFFLINE | OFFLINE, `signed-off` |
 | last session Down while shown online | the grace starts (3 min) |
+| PRESENCE ONLINE/AWAY through `Received` with no session up and no grace running | the grace starts (3 min) |
 | a session Up, or a `ReceivedLive` PRESENCE, within the grace | the grace is cancelled. No transition, so a relay reset doesn't flap. |
 | grace expires | OFFLINE, `door-close` |
 | no PRESENCE for 2.5 × 4 min = 10 min | OFFLINE, `heartbeat-timeout` |
@@ -58,11 +59,17 @@ buddy online by itself.
   (`SessionUp` without a later `SessionDown`), and with none up the body's state is applied (away → online, say)
   while the grace keeps running. A session coming back cancels it. Before, such a late PRESENCE cancelled the
   grace and left the buddy shown online until the heartbeat timeout.
+- **A very late PRESENCE:** one delayed past the whole grace finds no session up and no grace running (the door
+  already closed). It is applied, and if it shows the buddy online it starts a grace of its own, as a session
+  going down would; a session coming up within it cancels it. Without that the buddy would be shown online until
+  the heartbeat timeout (openaim-nxb.67). The same holds for a PRESENCE that came with no session ever up. A
+  grace that is already running is left alone, so later bodies don't push the door close back.
 - **Mesh (M2):** a mesh beacon heard over the radio *is* proof the buddy is there now. The daemon will hand those
   to `ReceivedLive`, which also cancels a running grace, so a buddy whose IP session went down but who is still
   on the mesh isn't shown offline. Bodies that came over IP, or that may have been held on the way (a mailbox),
-  go to `Received`. A buddy reachable only over the mesh has no session, so no grace ever starts for them; only
-  the heartbeat timeout (beacons as heartbeats) shows them offline.
+  go to `Received`. A buddy reachable only over the mesh has no session, but their beacons go to `ReceivedLive`,
+  so no grace ever starts for them; only the heartbeat timeout (beacons as heartbeats) shows them offline. A body
+  through `Received` with no session up (a mailbox, say) starts the grace, as above.
 - **Stale bodies:** a PRESENCE whose `(timestamp, seq)` is not after the last applied one returns `ErrStale`.
   One exception: once a buddy has been OFFLINE for longer than the grace, any stamp is accepted again, so a
   buddy whose clock stepped back recovers. Replays are already stopped by the frame layer's dedup.
