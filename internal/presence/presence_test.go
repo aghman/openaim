@@ -630,6 +630,41 @@ func TestLivePresenceDuringGraceCancelsIt(t *testing.T) {
 	wantTransition(t, h.transitions(), Online, Offline, ReasonTimeout)
 }
 
+// A fresh message heard over the mesh (HeardLive) is proof of life without
+// a body: it cancels the grace and keeps a buddy shown present for the
+// mesh timeout, changing nothing shown; a buddy shown offline stays so.
+func TestHeardLive(t *testing.T) {
+	h := newHarness(t, nil)
+	h.online(alice)
+	h.must(h.tr.SessionDown(alice, "peer-"+alice.KeyID()))
+	if !h.status(alice).InGrace {
+		t.Fatal("no grace")
+	}
+	h.advance(time.Minute)
+	h.must(h.tr.HeardLive(alice))
+	h.settle()
+	if s := h.status(alice); s.InGrace || s.State != Online || !s.LiveHeard.Equal(h.clk.Now()) {
+		t.Fatalf("after HeardLive: %+v", s)
+	}
+	h.wantNoTransitions()
+	// Past the grace and the heartbeat timeout: still there.
+	h.run(DefaultMeshTimeout-10*time.Second, 10*time.Second)
+	h.wantNoTransitions()
+	h.advance(10 * time.Second)
+	wantTransition(t, h.transitions(), Online, Offline, ReasonTimeout)
+
+	// Offline: nothing shown changes, and no proof of life is kept.
+	h.must(h.tr.HeardLive(alice))
+	h.settle()
+	h.wantNoTransitions()
+	if s := h.status(alice); s.State != Offline || !s.LiveHeard.IsZero() {
+		t.Fatalf("HeardLive while offline: %+v", s)
+	}
+	if err := h.tr.HeardLive(stranger); !errors.Is(err, ErrNotAccepted) {
+		t.Fatalf("HeardLive from a stranger: %v", err)
+	}
+}
+
 func TestStalePresenceIgnored(t *testing.T) {
 	h := newHarness(t, nil)
 	h.online(alice)

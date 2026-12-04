@@ -61,7 +61,7 @@ type buddy struct {
 	stamp     Stamp
 	haveStamp bool
 	lastHeard time.Time
-	liveHeard time.Time // last ReceivedLive; zero: none since offline
+	liveHeard time.Time // last ReceivedLive or HeardLive; zero: none since offline
 
 	peers      map[string]struct{}
 	graceUntil time.Time // zero: no grace running
@@ -400,6 +400,31 @@ func (t *Tracker) Received(k identity.PublicKey, sent Stamp, p *pb.Presence) err
 // life for a buddy shown present; only its contents are ignored.
 func (t *Tracker) ReceivedLive(k identity.PublicKey, sent Stamp, p *pb.Presence) error {
 	return t.received(k, sent, p, true)
+}
+
+// HeardLive is proof that buddy k is reachable now that carries no
+// PRESENCE body: a fresh message of theirs heard over the mesh (any content
+// type, sealed just now). For a buddy shown present it does what
+// ReceivedLive does for liveness: it cancels a running door-close grace,
+// and keeps them present for Config.MeshTimeout, so a buddy who dropped off
+// IP and goes on talking over the radio isn't shown offline. It changes
+// nothing shown. A buddy shown offline stays offline: the message says
+// nothing of their state, and their next beacon or PRESENCE brings them
+// back.
+func (t *Tracker) HeardLive(k identity.PublicKey) error {
+	if err := t.lock(); err != nil {
+		return err
+	}
+	defer t.unlock()
+	b := t.buddies[k]
+	if b == nil {
+		t.stats.NotAccepted++
+		return ErrNotAccepted
+	}
+	if b.state != Offline {
+		b.liveHeard, b.graceUntil = t.clk.Now(), time.Time{}
+	}
+	return nil
 }
 
 func (t *Tracker) received(k identity.PublicKey, sent Stamp, p *pb.Presence, live bool) error {

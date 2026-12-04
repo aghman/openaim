@@ -12,6 +12,7 @@ The daemon owns the transports and the crypto. The `Tracker` only sees:
 | `SessionUp(buddy, peer)` / `SessionDown(buddy, peer)` | `ip.Sessions` Up/Down events, after the daemon has attributed the peer to a buddy. `SessionPeers()` lists the sessions presence has as up, per buddy. |
 | `Received(buddy, stamp, *Presence)` | an authenticated PRESENCE (after AEAD, window and dedup checks) |
 | `ReceivedLive(buddy, stamp, *Presence)` | the same, for a PRESENCE that is itself proof the buddy is reachable now: a mesh beacon heard on the radio (see [Mesh beacons](#mesh-beacons)) |
+| `HeardLive(buddy)` | proof the buddy is reachable now with no PRESENCE body: a fresh message of theirs heard on the radio (see the Mesh note under [Buddy presence](#buddy-presence)) |
 | `ReceivedAwayMsg(buddy, *AwayMsg)` | the reply to a fetch |
 | `Set` / `SetState` / `SetAwayMessage` / `SetMeshNode` / `Activity` | our own state |
 
@@ -59,10 +60,10 @@ buddy online by itself.
 | PRESENCE OFFLINE | OFFLINE, `signed-off` |
 | last session Down while shown online | the grace starts (3 min) |
 | PRESENCE ONLINE/AWAY through `Received` with no session up and no grace running | the grace starts (3 min) |
-| a session Up, or a `ReceivedLive` PRESENCE, within the grace | the grace is cancelled. No transition, so a relay reset doesn't flap. |
+| a session Up, a `ReceivedLive` PRESENCE, or `HeardLive`, within the grace | the grace is cancelled. No transition, so a relay reset doesn't flap. |
 | grace expires | OFFLINE, `door-close` |
 | no PRESENCE for 2.5 × 4 min = 10 min, and no `ReceivedLive` for `MeshTimeout` (75 min) | OFFLINE, `heartbeat-timeout` |
-| last session Down, or a `Received` PRESENCE with none up, within `MeshTimeout` of a `ReceivedLive` | no grace starts: the buddy is still on the mesh |
+| last session Down, or a `Received` PRESENCE with none up, within `MeshTimeout` of a `ReceivedLive` or `HeardLive` | no grace starts: the buddy is still on the mesh |
 | removed from the accepted set | OFFLINE, `removed`, then forgotten |
 
 - **A PRESENCE is not proof of life:** it says what the buddy's state was when they sent it. One that was in
@@ -84,6 +85,13 @@ buddy online by itself.
   a `Received` body with no session up, and the timeout waits for it. A beacon saying OFFLINE (a clean sign-off)
   shows them offline at once. A live body that an IP PRESENCE overtook is stale (its contents are ignored) but still
   counts as proof of life.
+- **Mesh traffic:** a buddy's message delivered over the radio (an IM, an ACK, any content type) is proof of life
+  too, when it is not a duplicate (so not a replay) and was sealed within `BeaconLiveSkew` (10 min) of our clock
+  (the router sends a message's stored frames however late, so an old one proves nothing). The daemon hands it to
+  `HeardLive`, which does for a buddy shown present what `ReceivedLive` does: it cancels a running grace, and keeps
+  them present for `MeshTimeout`. It changes nothing shown, and a buddy shown offline stays offline: the message
+  carries no state, and their next beacon brings them back. So a buddy who drops off IP and goes on talking over
+  the radio isn't shown offline at the end of the grace while their last beacon is old (openaim-2zy.10).
 - **Stale bodies:** a PRESENCE whose `(timestamp, seq)` is not after the last applied one returns `ErrStale`.
   One exception: once a buddy has been OFFLINE for longer than the grace, any stamp is accepted again, so a
   buddy whose clock stepped back recovers. Replays are already stopped by the frame layer's dedup.

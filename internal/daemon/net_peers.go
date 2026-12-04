@@ -71,6 +71,9 @@ func (n *Node) handleFrameVia(ctx context.Context, transport string, from lpeer.
 		}
 		return res, nil
 	}
+	if s != nil && via != router.ViaIP {
+		s.meshHeardLive(k, res.Message.Inner)
+	}
 	handled, err := n.receiveMessage(ctx, k, id, res.Message)
 	if s != nil && handled {
 		// After the message is stored: an ACK means "kept", and the router

@@ -12,6 +12,7 @@ import (
 
 	"github.com/aghman/openaim/internal/airtime"
 	"github.com/aghman/openaim/internal/frame"
+	"github.com/aghman/openaim/internal/identity"
 	"github.com/aghman/openaim/internal/metrics"
 	"github.com/aghman/openaim/internal/presence"
 	"github.com/aghman/openaim/internal/router"
@@ -566,6 +567,25 @@ func (s *netState) beaconMeshHint(buddyID int64, node uint32, at time.Time) {
 	h := router.MeshHintFromPresence(&pb.Presence{MyMeshNode: node}, in, 0)
 	if err := s.rch.UpdateMesh(buddyID, router.FromPresence, h, at); err != nil && !errors.Is(err, router.ErrStaleHint) {
 		s.log.Debug("mesh hint from a beacon", "err", err)
+	}
+}
+
+// meshHeardLive tells presence that buddy k is there now: a message of
+// theirs was just delivered over the mesh (presence.Tracker.HeardLive).
+// Only a delivered message counts, never a duplicate, so a recorded frame
+// played back proves nothing; and only one sealed within BeaconLiveSkew of
+// our clock, as for beacons: the router sends a message's stored frames
+// however late, so an old one only says the buddy was there once. A
+// buddy who dropped off IP and goes on talking over the radio isn't shown
+// offline at the end of the door-close grace, nor at the heartbeat
+// timeout, before their next beacon.
+func (s *netState) meshHeardLive(k identity.PublicKey, in frame.Inner) {
+	skew := s.n.now().Sub(frame.TimeOf(in.Time))
+	if skew > BeaconLiveSkew || skew < -BeaconLiveSkew {
+		return
+	}
+	if err := s.pres.HeardLive(k); err != nil && !errors.Is(err, presence.ErrNotAccepted) && !errors.Is(err, presence.ErrClosed) {
+		s.log.Debug("proof of life from the mesh", "buddy", k.KeyID(), "err", err)
 	}
 }
 

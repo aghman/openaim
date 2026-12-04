@@ -344,8 +344,9 @@ type BuddyStatus struct {
 	LastHeard time.Time // last applied PRESENCE
 	Connected bool      // at least one session is up
 	InGrace   bool      // sessions down, door-close grace running
-	// LiveHeard is the last body through ReceivedLive (a mesh beacon) while
-	// the buddy was shown present; zero if none since they last went
+	// LiveHeard is the last proof of life (ReceivedLive: a mesh beacon;
+	// HeardLive: a fresh message over the mesh) while the buddy was shown
+	// present; zero if none since they last went
 	// offline. They stay present until LiveHeard + Config.MeshTimeout.
 	LiveHeard time.Time
 }
