@@ -684,29 +684,56 @@ func TestNetworkEvictedPeerSessionDown(t *testing.T) {
 	// a stops keeping b's peer (as when b moves to a new one) with its
 	// session still up, and maxPeersPerBuddy newer peers are attributed to
 	// b (from b's REACH, say).
-	a.net.mu.Lock()
-	delete(a.net.kept, bKey)
-	a.net.mu.Unlock()
+	//
+	// a attributes b's peer to b again by itself meanwhile, now and then:
+	// sending b its heartbeat PRESENCE, taking b's answering BUDDY_ACCEPT
+	// and its REACH late, hearing an ACK from b (which keeps the peer
+	// again, too). Each makes the peer b's newest again, or the one a
+	// keeps: it is rightly not evicted, or is attributed to b again (and up
+	// for b in presence) right after. So if what we see is wrong, and b's
+	// peers have that peer again or a keeps it (attribute does both before
+	// it touches peerOf or presence), it was attributed again during the
+	// try: try again, with newer peers. A peer evicted for good is neither.
+	// A kept peer pushed off b's peers stays attributed: the next try puts
+	// it back among them first (as b's REACH would), to be evicted.
 	ia := a.mark()
-	start := time.Now()
-	for i := range maxPeersPerBuddy {
-		p, err := lpeer.Decode(testPeerID(t, byte(100+i)))
-		if err != nil {
-			t.Fatal(err)
+	var start time.Time
+	for try := 0; ; try++ {
+		if try > 0 {
+			a.net.attribute(id, bKey, bPeer, false)
 		}
-		a.net.attribute(id, bKey, p, false)
-	}
-	a.net.mu.Lock()
-	_, still := a.net.peerOf[bPeer]
-	a.net.mu.Unlock()
-	if still {
-		t.Fatal("b's peer was not evicted")
+		a.net.mu.Lock()
+		delete(a.net.kept, bKey)
+		a.net.mu.Unlock()
+		start = time.Now()
+		for i := range maxPeersPerBuddy {
+			p, err := lpeer.Decode(testPeerID(t, byte(100+try*maxPeersPerBuddy+i)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.net.attribute(id, bKey, p, false)
+		}
+		a.net.mu.Lock()
+		_, still := a.net.peerOf[bPeer]
+		a.net.mu.Unlock()
+		st, _ := a.net.pres.Buddy(bKey)
+		if !still && !st.Connected && st.InGrace {
+			break
+		}
+		a.net.mu.Lock()
+		again := slices.Contains(a.net.peers[bKey], bPeer) || a.net.kept[bKey] == bPeer
+		a.net.mu.Unlock()
+		switch {
+		case again && try < 9:
+			t.Logf("b's peer was attributed again during try %d; trying again", try)
+			continue
+		case still:
+			t.Fatal("b's peer was not evicted")
+		}
+		t.Fatalf("after the eviction presence has %+v (%d sessions)", st, len(a.net.pres.SessionPeers()[bKey]))
 	}
 	if ps, ok := a.net.sess.Peer(bPeer); !ok || !ps.Up {
 		t.Fatal("b's session went down meanwhile")
-	}
-	if st, _ := a.net.pres.Buddy(bKey); st.Connected || !st.InGrace {
-		t.Fatalf("after the eviction presence has %+v (%d sessions)", st, len(a.net.pres.SessionPeers()[bKey]))
 	}
 
 	// The real Down: not b's any more, nothing to tell.
