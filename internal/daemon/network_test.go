@@ -691,17 +691,13 @@ func TestNetworkEvictedPeerSessionDown(t *testing.T) {
 	// again, too). Each makes the peer b's newest again, or the one a
 	// keeps: it is rightly not evicted, or is attributed to b again (and up
 	// for b in presence) right after. So if what we see is wrong, and b's
-	// peers have that peer again or a keeps it (attribute does both before
-	// it touches peerOf or presence), it was attributed again during the
-	// try: try again, with newer peers. A peer evicted for good is neither.
-	// A kept peer pushed off b's peers stays attributed: the next try puts
-	// it back among them first (as b's REACH would), to be evicted.
+	// peers have that peer again (attribute puts it there, and keeps it,
+	// before it touches peerOf or presence), it was attributed again during
+	// the try: try again, with newer peers. A peer evicted for good is not
+	// among them (a kept one is never pushed off: openaim-nxb.71).
 	ia := a.mark()
 	var start time.Time
 	for try := 0; ; try++ {
-		if try > 0 {
-			a.net.attribute(id, bKey, bPeer, false)
-		}
 		a.net.mu.Lock()
 		delete(a.net.kept, bKey)
 		a.net.mu.Unlock()
@@ -721,7 +717,7 @@ func TestNetworkEvictedPeerSessionDown(t *testing.T) {
 			break
 		}
 		a.net.mu.Lock()
-		again := slices.Contains(a.net.peers[bKey], bPeer) || a.net.kept[bKey] == bPeer
+		again := slices.Contains(a.net.peers[bKey], bPeer)
 		a.net.mu.Unlock()
 		switch {
 		case again && try < 9:
@@ -777,5 +773,110 @@ func TestNetworkPeerMovedToAnotherBuddy(t *testing.T) {
 	}
 	if st, _ := a.net.pres.Buddy(bKey); st.Connected || !st.InGrace {
 		t.Fatalf("b in presence: %+v", st)
+	}
+}
+
+// TestNetworkKeptPeerEvictedOnceUnkept: the peer a keeps a session with
+// stays among the buddy's peers however many newer ones are attributed (its
+// session stays up, and presence has it), and once a stops keeping it (a
+// newer peer kept, or the buddy shown offline) newer peers evict it like
+// any other: it leaves peerOf, and presence has it down for the buddy
+// (openaim-nxb.71). It used to be pushed off the buddy's peers while kept
+// and then stay in peerOf until the buddy was forgotten.
+func TestNetworkKeptPeerEvictedOnceUnkept(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// unkeep stops a keeping b's peer, newer attributing a newer
+		// peer to b (live: heard on it), and evicts it.
+		unkeep func(a *netDaemon, k identity.PublicKey, newer func(live bool))
+	}{
+		{"newer kept", func(_ *netDaemon, _ identity.PublicKey, newer func(bool)) {
+			newer(true)
+		}},
+		{"went offline", func(a *netDaemon, k identity.PublicKey, newer func(bool)) {
+			a.net.wentOffline(k)
+			for range maxPeersPerBuddy {
+				newer(false)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := nettest.StartRelay(t, nil)
+			quiet := func(o *NetworkOptions) { o.HeartbeatInterval, o.BuddyTimeout = time.Hour, 3*time.Hour }
+			a, b := newNetDaemon(t, "alice", r, quiet), newNetDaemon(t, "bob", r, quiet)
+			befriend(t, a, b)
+			bKey, bPeer := b.Identity(), b.net.node.ID()
+			id := mustBuddy(t, a.Node, bKey).ID
+			waitUntil(t, "a's session with b up and told", func() bool {
+				ps, ok := a.net.sess.Peer(bPeer)
+				st, _ := a.net.pres.Buddy(bKey)
+				return ok && ps.Up && st.Connected
+			})
+			next := byte(150)
+			newer := func(live bool) {
+				p, err := lpeer.Decode(testPeerID(t, next))
+				if err != nil {
+					t.Fatal(err)
+				}
+				next++
+				a.net.attribute(id, bKey, p, live)
+			}
+			// peers returns b's peers, whether peerOf names b for b's
+			// peer, and whom a keeps for b, once it has checked that every
+			// peer peerOf names b for is among b's peers.
+			peers := func() (ps []lpeer.ID, attributed bool, kept lpeer.ID) {
+				t.Helper()
+				a.net.mu.Lock()
+				defer a.net.mu.Unlock()
+				ps = slices.Clone(a.net.peers[bKey])
+				for p, k := range a.net.peerOf {
+					if k == bKey && !slices.Contains(ps, p) {
+						t.Fatalf("peerOf names b for %s, not among b's peers %v", p, ps)
+					}
+				}
+				return ps, a.net.peerOf[bPeer] == bKey, a.net.kept[bKey]
+			}
+
+			// a attributes b's peer to b again by itself now and then (see
+			// TestNetworkEvictedPeerSessionDown), which rightly keeps it
+			// from being evicted: then try again.
+			for try := 0; ; try++ {
+				a.net.attribute(id, bKey, bPeer, true) // kept
+				for range maxPeersPerBuddy {
+					newer(false)
+				}
+				ps, attributed, kept := peers()
+				if kept != bPeer || !attributed || !slices.Contains(ps, bPeer) || len(ps) != maxPeersPerBuddy {
+					t.Fatalf("after %d newer peers: b's peers %v, b's peer attributed %v, kept %q", maxPeersPerBuddy, ps, attributed, kept)
+				}
+				if s, ok := a.net.sess.Peer(bPeer); !ok || !s.Up {
+					t.Fatal("the kept session went down")
+				}
+				if st, _ := a.net.pres.Buddy(bKey); !st.Connected {
+					t.Fatalf("b in presence with its peer kept: %+v", st)
+				}
+
+				tc.unkeep(a, bKey, newer)
+				// Presence first: if b's peer is attributed again after
+				// this, peerOf names b for it below.
+				sessions := a.net.pres.SessionPeers()[bKey]
+				st, _ := a.net.pres.Buddy(bKey)
+				ps, attributed, kept = peers()
+				if kept == bPeer {
+					t.Fatal("b's peer still kept")
+				}
+				if !attributed {
+					if slices.Contains(sessions, string(bPeer)) || st.Connected {
+						t.Fatalf("b's peer evicted, but presence has %v for b (%+v)", sessions, st)
+					}
+					return
+				}
+				if try < 9 {
+					t.Logf("b's peer was attributed again during try %d; trying again", try)
+					continue
+				}
+				t.Fatalf("b's peer not evicted: b's peers %v", ps)
+			}
+		})
 	}
 }

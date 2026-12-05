@@ -205,10 +205,15 @@ func (s *netState) heard(id int64, k identity.PublicKey, p lpeer.ID) {
 // a session with. If a session with p is up, presence is told.
 //
 // A peer that stops being attributed to a buddy (the oldest of theirs
-// beyond maxPeersPerBuddy, or p, if it was another buddy's) may still have
-// a session up, and the session event loop goes by peerOf: its Down would
-// never reach presence for that buddy. So presence is told it is down for
-// them now (unattributed).
+// beyond maxPeersPerBuddy, never the one kept, or p, if it was another
+// buddy's) may still have a session up, and the session event loop goes by
+// peerOf: its Down would never reach presence for that buddy. So presence
+// is told it is down for them now (unattributed).
+//
+// Every peer peerOf names a buddy for is among the buddy's peers, and so is
+// the one kept for them: a peer leaves peerOf for a buddy only as it leaves
+// their peers (here or in forget) or moves to another buddy, and the kept
+// one is never trimmed (openaim-nxb.71).
 func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bool) {
 	if p == "" {
 		return
@@ -222,6 +227,12 @@ func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bo
 	prev, moved := s.peerOf[p]
 	moved = moved && prev != k
 	s.peerOf[p] = k
+	var keep bool
+	var drop lpeer.ID
+	if live && accepted && s.kept[k] != p {
+		drop, keep = s.kept[k], true
+		s.kept[k] = p
+	}
 	var evicted []lpeer.ID
 	ps := s.peers[k]
 	if i := slices.Index(ps, p); i != 0 {
@@ -229,21 +240,22 @@ func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bo
 			ps = slices.Delete(ps, i, i+1)
 		}
 		ps = slices.Insert(ps, 0, p)
+		// The oldest go, but never the one we keep (p, if kept above):
+		// pushed off k's peers it would stay k's in peerOf, and once no
+		// longer kept nothing would unattribute it (openaim-nxb.71).
 		for len(ps) > maxPeersPerBuddy {
-			old := ps[len(ps)-1]
-			ps = ps[:len(ps)-1]
-			if s.peerOf[old] == k && s.kept[k] != old {
+			j := len(ps) - 1
+			if ps[j] == s.kept[k] {
+				j--
+			}
+			old := ps[j]
+			ps = slices.Delete(ps, j, j+1)
+			if s.peerOf[old] == k {
 				delete(s.peerOf, old)
 				evicted = append(evicted, old)
 			}
 		}
 		s.peers[k] = ps
-	}
-	var keep bool
-	var drop lpeer.ID
-	if live && accepted && s.kept[k] != p {
-		drop, keep = s.kept[k], true
-		s.kept[k] = p
 	}
 	s.mu.Unlock()
 	if keep {
