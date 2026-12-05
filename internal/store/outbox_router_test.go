@@ -68,7 +68,8 @@ func TestMeshRouteMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		"DROP TABLE beacon_newest", // 0009
+		"ALTER TABLE request_out DROP COLUMN mesh_node", // 0010
+		"DROP TABLE beacon_newest",                      // 0009
 		"ALTER TABLE buddy_peer DROP COLUMN beacon_key",
 		"ALTER TABLE buddy_peer DROP COLUMN prev_beacon_key",
 		"PRAGMA user_version = 7",
@@ -79,7 +80,7 @@ func TestMeshRouteMigration(t *testing.T) {
 	}
 	s.Close()
 	s = open(t, path)
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 9 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 10 {
 		t.Fatalf("schema version %d, %v", v, err)
 	}
 	if o, err := s.Outgoing(ctx, relayed.ID); err != nil || o.SentRoute != RouteRelay {

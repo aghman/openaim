@@ -46,6 +46,8 @@ func TestRoundTrip(t *testing.T) {
 		{Key: k, Contact: circuit},
 		{Key: k, Handle: "alice.example.org", Contact: "/ip4/203.0.113.7/udp/4001/quic-v1/p2p/" + relay + "/p2p-circuit"},
 		{Key: k, Contact: "/dns/mbox.example.org/tcp/443/tls/ws/p2p/" + relay},
+		{Key: k, Mesh: 0xa1b2c3d4},
+		{Key: k, Handle: "skaterdude99.example.com", Contact: circuit, Mesh: 1},
 	} {
 		s := in.String()
 		got, err := Parse(s)
@@ -64,6 +66,13 @@ func TestRoundTrip(t *testing.T) {
 	got, err := Parse(s)
 	if err != nil || got.Contact != circuit || got.Handle != "bob.example.com" {
 		t.Fatalf("lenient forms: %+v %v", got, err)
+	}
+	// m anywhere, and a link without it as before.
+	if got, err := Parse(Prefix + k.String() + "?m=0000beef&h=bob.example.com"); err != nil || got.Mesh != 0xbeef {
+		t.Fatalf("m first: %+v %v", got, err)
+	}
+	if s := (Invite{Key: k, Mesh: 0xa1b2c3d4}).String(); s != Prefix+k.String()+"?m=a1b2c3d4" {
+		t.Fatalf("formatted %q", s)
 	}
 	if kind, _, err := ClassifyContactHint(circuit); err != nil || kind != ContactRelay {
 		t.Fatalf("classify circuit: %q %v", kind, err)
@@ -113,6 +122,16 @@ func TestRejects(t *testing.T) {
 		"ip handle":        Prefix + ks + "?h=10.0.0.1",
 		"non-ascii handle": Prefix + ks + "?h=" + url.QueryEscape("аlice.example.com"),
 		"too long":         Prefix + ks + "?h=" + strings.Repeat("a", MaxLen),
+
+		// Mesh nodes: eight lowercase hex digits, a node.
+		"short mesh node":     Prefix + ks + "?m=a1b2c3",
+		"long mesh node":      Prefix + ks + "?m=a1b2c3d4e",
+		"uppercase mesh node": Prefix + ks + "?m=A1B2C3D4",
+		"bang mesh node":      Prefix + ks + "?m=" + url.QueryEscape("!a1b2c3d4"),
+		"decimal mesh node":   Prefix + ks + "?m=12345678x",
+		"zero mesh node":      Prefix + ks + "?m=00000000",
+		"broadcast mesh node": Prefix + ks + "?m=ffffffff",
+		"repeated m":          Prefix + ks + "?m=a1b2c3d4&m=a1b2c3d4",
 
 		// Contact hints: never a plain (home) IP address.
 		"public ipv4":         c("/ip4/203.0.113.7/tcp/4001/p2p/" + me),
@@ -176,6 +195,7 @@ func FuzzParse(f *testing.F) {
 	f.Add(Prefix + k.String() + "?c=/ip4/10.0.0.1/tcp/1")
 	f.Add(Prefix + k.String() + "?h=xn--a.com&c=%2F")
 	f.Add("openaim:add/?&=")
+	f.Add(Invite{Key: k, Mesh: 0xa1b2c3d4}.String())
 	f.Fuzz(func(t *testing.T, s string) {
 		in, err := Parse(s)
 		if err != nil {

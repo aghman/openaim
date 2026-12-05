@@ -26,9 +26,11 @@ type CreatedInvite struct {
 }
 
 // CreateInvite makes an invite link for our identity (design §5.4):
-// openaim:add/<key>?h=<handle>&c=<contact hint>. The contact hint is
-// o.ContactHint, else Config.ContactHint's (the current relay reservation),
-// else left out, with a note saying the adder needs another way to reach us.
+// openaim:add/<key>?h=<handle>&c=<contact hint>&m=<mesh node>. The contact
+// hint is o.ContactHint, else Config.ContactHint's (the current relay
+// reservation), else left out, with a note saying the adder needs another
+// way to reach us. The mesh node is our radio's, if we have one and it has
+// connected.
 func (n *Node) CreateInvite(o InviteOptions) (CreatedInvite, error) {
 	in := invite.Invite{Key: n.Identity()}
 	if strings.TrimSpace(o.Handle) != "" {
@@ -48,6 +50,13 @@ func (n *Node) CreateInvite(o InviteOptions) (CreatedInvite, error) {
 	} else if in.Contact = n.contactHint(); in.Contact == "" {
 		note = "no contact hint: no relay reservation or mailbox is known yet, so the link has none. " +
 			"Whoever adds you must reach you another way (a handle's inbox, or the network once you're online)."
+	}
+	// With a radio, the link names our node, so a request can come as a
+	// mesh DM (docs/mesh.md, "Buddy requests"). Without one it has no m,
+	// and builds that predate m read it.
+	if in.Mesh = n.radioNode(); in.Mesh != 0 && note != "" {
+		note = "no contact hint: no relay reservation or mailbox is known yet, so the link has none. " +
+			"It names your radio's node, so someone in radio range can still send you a request over the mesh."
 	}
 	link := in.String()
 	if len(link) > invite.MaxLen {

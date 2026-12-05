@@ -545,6 +545,33 @@ func (r *Radio) SendDMs(ctx context.Context, node uint32, frames [][]byte) ([]DM
 	return out, nil
 }
 
+// SendDMNoAck sends one frame to a node as a DM without want_ack, and
+// returns once the radio has queued it. Nothing confirms reception, and
+// the destination's firmware sends nothing back: it is for frames whose
+// recipient must spend no airtime on them, as a first contact from a
+// stranger (design §7.5). The error is as for SendDM's.
+func (r *Radio) SendDMNoAck(ctx context.Context, node uint32, frame []byte) error {
+	if node == BroadcastAddr || node == 0 || node == r.myNode {
+		return fmt.Errorf("%w: %08x", ErrBadDestination, node)
+	}
+	if len(frame) > r.cfg.MaxFrame {
+		return fmt.Errorf("%w: %d > %d bytes", ErrFrameOversize, len(frame), r.cfg.MaxFrame)
+	}
+	ch := uint32(0)
+	if idx, ok := r.ChannelIndex(); ok && !r.cfg.DMOnPrimary {
+		ch = idx
+	}
+	p, err := r.submit(ctx, SendRequest{To: node, Channel: ch, PortNum: r.cfg.PortNum, Payload: frame, HopLimit: r.cfg.HopLimit})
+	if err != nil {
+		return err
+	}
+	r.c.Forget(p)
+	if res := p.Result(); res.Ack == AckNak {
+		return &NakError{Reason: res.Reason}
+	}
+	return nil
+}
+
 // Broadcast sends one frame on the OpenAIM channel without want_ack. It
 // returns once the radio has queued it; nothing confirms reception.
 func (r *Radio) Broadcast(ctx context.Context, frame []byte) error {

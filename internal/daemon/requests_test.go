@@ -385,13 +385,13 @@ func TestDuplicateRequestsMerge(t *testing.T) {
 	carol := w.add(nodeOpts{name: "Carol"})
 	k := alice.Identity()
 
-	r1, err := carol.sealRequest(k, "hi", "")
+	r1, err := carol.sealRequest(k, "hi", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(1100 * time.Millisecond) // a later inner timestamp
 	carol.cfg.DisplayName = "Carol B."
-	r2, err := carol.sealRequest(k, "hi again", "")
+	r2, err := carol.sealRequest(k, "hi again", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +470,7 @@ func TestDeclineAndBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A new request from Dave shows up afresh.
-	r, err := dave.sealRequest(alice.Identity(), "pls", "")
+	r, err := dave.sealRequest(alice.Identity(), "pls", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +491,7 @@ func TestDeclineAndBlock(t *testing.T) {
 	if b, err := alice.BlockBuddy(ctx, dave.Identity().String()); err != nil || b.State != store.Blocked {
 		t.Fatalf("block %+v %v", b, err)
 	}
-	r, _ = dave.sealRequest(alice.Identity(), "let me in", "")
+	r, _ = dave.sealRequest(alice.Identity(), "let me in", "", 0)
 	if _, err := alice.HandleFrame(ctx, r.Frames[0]); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("request from blocked: %v", err)
 	}
@@ -613,7 +613,7 @@ func TestFirstContactRateLimit(t *testing.T) {
 	lee := w.add(nodeOpts{name: "Lee"})
 	var frames [][]byte
 	for i := range 5 {
-		r, err := lee.sealRequest(kim.Identity(), fmt.Sprint("try ", i), "")
+		r, err := lee.sealRequest(kim.Identity(), fmt.Sprint("try ", i), "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -631,7 +631,7 @@ func TestFirstContactRateLimit(t *testing.T) {
 		t.Fatalf("%d of %d frames limited", limited, len(frames))
 	}
 	// Another transport has its own bucket.
-	r, _ := lee.sealRequest(kim.Identity(), "via ip", "")
+	r, _ := lee.sealRequest(kim.Identity(), "via ip", "", 0)
 	if _, err := kim.HandleFrameFrom(ctx, "ip", r.Frames[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -642,11 +642,11 @@ func TestFirstContactRateLimit(t *testing.T) {
 	// Too many requests waiting: a new key is dropped, a known one merged.
 	kim.cfg.MaxPendingRequests = 1
 	pat := w.add(nodeOpts{name: "Pat"})
-	r, _ = pat.sealRequest(kim.Identity(), "me too", "")
+	r, _ = pat.sealRequest(kim.Identity(), "me too", "", 0)
 	if _, err := kim.HandleFrameFrom(ctx, "ip", r.Frames[0]); !errors.Is(err, ErrTooManyRequests) {
 		t.Fatalf("request over the cap: %v", err)
 	}
-	r, _ = lee.sealRequest(kim.Identity(), "again", "")
+	r, _ = lee.sealRequest(kim.Identity(), "again", "", 0)
 	if _, err := kim.HandleFrameFrom(ctx, "ip2", r.Frames[0]); err != nil {
 		t.Fatalf("repeat request over the cap: %v", err)
 	}

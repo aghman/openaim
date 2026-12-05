@@ -109,6 +109,8 @@ type radioState struct {
 	log *slog.Logger
 
 	framesIn, framesOut, sendFailures, ipOnlyDropped atomic.Uint64
+	requestsOut                                      atomic.Uint64 // buddy requests sent by mesh
+	reqs                                             meshRequests  // their mesh backoff (net_firstcontact.go)
 
 	mu        sync.Mutex
 	radio     *mesh.Radio // nil while down
@@ -702,6 +704,7 @@ func (rs *radioState) registerMetrics(r *metrics.Registry) {
 	r.CounterFunc("openaim_mesh_send_failures_total", "Frames the radio refused, or the link failed to take.", rs.sendFailures.Load)
 	r.CounterFunc("openaim_mesh_ip_frames_dropped_total", "IP-layout frames received on the mesh, where they never belong (dropped).",
 		rs.ipOnlyDropped.Load)
+	rs.registerRequestMetrics(r)
 }
 
 // nodeID is a node number as Meshtastic shows it: !a1b2c3d4.

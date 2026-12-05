@@ -80,9 +80,10 @@ func TestRadioOnly(t *testing.T) {
 	hear(t, a, b, nodeA)
 	hear(t, b, a, nodeB)
 
-	// Buddies: bob's request travels the in-memory wire (radio-only,
-	// requests wait for IP); alice's accept and bob's answering accept go
-	// through the routers, by mesh DM to the node each one's REACH named.
+	// Buddies: bob's request travels the in-memory wire (requests by
+	// radio: TestRadioOnlyBuddyRequestOverMesh); alice's accept and bob's
+	// answering accept go through the routers, by mesh DM to the node each
+	// one's REACH named.
 	if _, err := b.AddBuddy(ctx, a.Identity().String(), "", ""); err != nil {
 		t.Fatal(err)
 	}

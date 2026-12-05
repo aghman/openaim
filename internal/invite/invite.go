@@ -1,6 +1,6 @@
 // Package invite reads and writes OpenAIM invite links (design §5.4):
 //
-//	openaim:add/<b32 identity key>?h=<handle>&c=<contact hint>
+//	openaim:add/<b32 identity key>?h=<handle>&c=<contact hint>&m=<mesh node>
 //
 // The key is the buddy: lowercase unpadded base32 (spec/wire.md §4.4),
 // valid per §4.2. The handle (h) is optional and only a claim: the adder
@@ -8,7 +8,13 @@
 // optional and says where to send the first-contact request. It is a
 // relay-circuit or mailbox address, never a direct address of the inviter's
 // own machine, since an invite link is handed around and must not reveal a
-// home IP.
+// home IP. The mesh node (m) is optional: the inviter's Meshtastic node
+// number, eight lowercase hex digits, where a first contact can go as a
+// mesh DM (docs/mesh.md). It is vouched for the way the key is, by whoever
+// handed over the link; a wrong one only sends the sealed request, which
+// only the key's holder can open, to the wrong radio. Links without m parse
+// as before, but builds older than m refuse links with it (an unknown
+// parameter), so the daemon puts it in only when it has a radio.
 //
 // Parsing is strict: one form, bounded sizes, no unknown parameters.
 package invite
@@ -54,7 +60,13 @@ type Invite struct {
 	Key     identity.PublicKey
 	Handle  string // canonical handle, or ""
 	Contact string // canonical multiaddr text, or ""
+	// Mesh is the inviter's Meshtastic node number, or 0. Never the
+	// broadcast address.
+	Mesh uint32
 }
+
+// meshBroadcast is Meshtastic's broadcast address, never a node.
+const meshBroadcast = 0xFFFFFFFF
 
 // String formats the link. Handle and Contact must be valid (Parse, or
 // CheckContactHint, makes them so).
@@ -69,6 +81,10 @@ func (in Invite) String() string {
 	}
 	if in.Contact != "" {
 		b.WriteString(sep + "c=" + url.QueryEscape(in.Contact))
+		sep = "&"
+	}
+	if in.Mesh != 0 {
+		b.WriteString(sep + "m=" + FormatMeshNode(in.Mesh))
 	}
 	return b.String()
 }
@@ -137,11 +153,49 @@ func Parse(s string) (Invite, error) {
 				return in, err
 			}
 			in.Contact = a.String()
+		case "m":
+			if in.Mesh != 0 {
+				return in, invalid("m given twice")
+			}
+			n, err := ParseMeshNode(v)
+			if err != nil {
+				return in, err
+			}
+			in.Mesh = n
 		default:
 			return in, invalid("unknown parameter %q", name)
 		}
 	}
 	return in, nil
+}
+
+// FormatMeshNode is a mesh node number as an invite writes it: eight
+// lowercase hex digits.
+func FormatMeshNode(n uint32) string { return fmt.Sprintf("%08x", n) }
+
+// ParseMeshNode reads an invite's mesh node: exactly eight lowercase hex
+// digits (one spelling per node), neither 0 nor the broadcast address.
+func ParseMeshNode(s string) (uint32, error) {
+	if len(s) != 8 {
+		return 0, invalid("mesh node %q is not eight hex digits", s)
+	}
+	var n uint32
+	for _, c := range []byte(s) {
+		var d byte
+		switch {
+		case c >= '0' && c <= '9':
+			d = c - '0'
+		case c >= 'a' && c <= 'f':
+			d = c - 'a' + 10
+		default:
+			return 0, invalid("mesh node %q is not eight lowercase hex digits", s)
+		}
+		n = n<<4 | uint32(d)
+	}
+	if n == 0 || n == meshBroadcast {
+		return 0, invalid("mesh node %s is not a node", s)
+	}
+	return n, nil
 }
 
 // Contact hint shapes.

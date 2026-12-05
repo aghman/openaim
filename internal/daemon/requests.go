@@ -191,22 +191,32 @@ func (n *Node) recoveryKeyBytes() []byte {
 }
 
 // sealRequest builds and seals our BUDDY_REQUEST to k: once, in the mesh
-// layout if it fits (so it can take any route), else the IP layout.
-func (n *Node) sealRequest(k identity.PublicKey, greeting, contactHint string) (*store.OutRequest, error) {
+// layout if it fits (so it can take any route), else the IP layout. With a
+// radio, a request too big for the mesh is trimmed until it fits
+// (trimForMesh), so it can go by radio too; one that still doesn't fit is
+// IP-only. contactHint and meshNode say where it goes (DeliveryTarget).
+func (n *Node) sealRequest(k identity.PublicKey, greeting, contactHint string, meshNode uint32) (*store.OutRequest, error) {
 	req := &pb.BuddyRequest{
 		DisplayName: n.cfg.DisplayName, Greeting: greeting, Reach: n.ourReach(),
 		RecoveryKey: n.recoveryKeyBytes(), Caps: caps(),
 	}
-	_, b, err := body.Marshal(req)
+	ts := frame.Timestamp(n.now())
+	raw, err := requestInner(req, ts)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	now := n.now()
-	in := frame.Inner{Type: frame.BuddyRequest, Time: frame.Timestamp(now), Body: b}
-	raw := in.Marshal()
 	l := frame.LayoutMesh
 	if len(raw) > frame.FirstContactMaxInner(l) {
 		l = frame.LayoutIP
+		if n.radioConfigured() {
+			if t, left := trimForMesh(req, ts); t != nil {
+				raw, l = t, frame.LayoutMesh
+				n.log.Info("buddy request trimmed to fit the mesh", "buddy", k.KeyID(), "left_out", left)
+			} else {
+				n.log.Warn("buddy request too large for the mesh even trimmed; it goes by IP only", "buddy", k.KeyID(),
+					"bytes", len(raw))
+			}
+		}
 	}
 	s, err := frame.SealFirstContact(n.id, k, l, raw, nil)
 	if errors.Is(err, frame.ErrTooLarge) {
@@ -214,16 +224,109 @@ func (n *Node) sealRequest(k identity.PublicKey, greeting, contactHint string) (
 	} else if err != nil {
 		return nil, err
 	}
-	return &store.OutRequest{E: s.E, MsgID: s.MsgID, Layout: s.Layout, ContactHint: contactHint,
-		SentTS: in.Time, Frames: s.Frames}, nil
+	return &store.OutRequest{E: s.E, MsgID: s.MsgID, Layout: s.Layout, ContactHint: contactHint, MeshNode: meshNode,
+		SentTS: ts, Frames: s.Frames}, nil
+}
+
+// requestInner is the inner payload (spec/wire.md §6) of BUDDY_REQUEST req
+// with timestamp ts.
+func requestInner(req *pb.BuddyRequest, ts uint32) ([]byte, error) {
+	_, b, err := body.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	in := frame.Inner{Type: frame.BuddyRequest, Time: ts, Body: b}
+	return in.Marshal(), nil
+}
+
+// trimForMesh makes the inner payload of a copy of req fit a mesh-layout
+// first contact (two fragments, spec/wire.md §11.6), leaving out, in turn
+// and only as far as needed:
+//
+//  1. the recovery key, and
+//  2. CAPS: both travel again in the BUDDY_ACCEPT the requester sends
+//     back once accepted (§11.6, "The requester replies once");
+//  3. the REACH's IP addresses, last first (relay circuits come first), then
+//     its IP hint. The mesh hint stays, so a BUDDY_ACCEPT can come back by
+//     radio; the accepter finds us on IP by rendezvous lookups.
+//
+// The display name and greeting are never cut. It returns the payload and
+// what was left out, or nil if even the shortest form doesn't fit: the
+// request is IP-only.
+func trimForMesh(req *pb.BuddyRequest, ts uint32) ([]byte, []string) {
+	r := proto.Clone(req).(*pb.BuddyRequest)
+	var left []string
+	fits := func() []byte {
+		raw, err := requestInner(r, ts)
+		if err != nil || len(raw) > frame.FirstContactMaxInner(frame.LayoutMesh) {
+			return nil
+		}
+		return raw
+	}
+	if r.RecoveryKey != nil {
+		r.RecoveryKey = nil
+		left = append(left, "recovery key")
+		if raw := fits(); raw != nil {
+			return raw, left
+		}
+	}
+	if r.Caps != nil {
+		r.Caps = nil
+		left = append(left, "caps")
+		if raw := fits(); raw != nil {
+			return raw, left
+		}
+	}
+	if r.Reach != nil {
+		addrs, hints := 0, 0
+		for len(r.Reach.Ip) > 0 {
+			h := r.Reach.Ip[len(r.Reach.Ip)-1]
+			if len(h.Addrs) > 0 {
+				h.Addrs = h.Addrs[:len(h.Addrs)-1]
+				addrs++
+			} else {
+				r.Reach.Ip = r.Reach.Ip[:len(r.Reach.Ip)-1]
+				hints++
+			}
+			if raw := fits(); raw != nil {
+				if addrs > 0 {
+					left = append(left, fmt.Sprintf("%d IP addresses", addrs))
+				}
+				if hints > 0 {
+					left = append(left, fmt.Sprintf("%d IP hints", hints))
+				}
+				return raw, left
+			}
+		}
+	}
+	return nil, nil
+}
+
+// radioConfigured reports whether the daemon runs a Meshtastic radio
+// (connected or not).
+func (n *Node) radioConfigured() bool { return n.net != nil && n.net.radio != nil }
+
+// radioNode is our radio's node number, or 0 (no radio, or not connected
+// yet).
+func (n *Node) radioNode() uint32 {
+	if n.net == nil {
+		return 0
+	}
+	return n.net.radio.myNode()
 }
 
 // sendRequest hands a persisted request to the sink and records the
 // attempt. Call it without writeMu held.
 func (n *Node) sendRequest(ctx context.Context, k identity.PublicKey, r *store.OutRequest) error {
-	err := n.deliver(ctx, DeliveryTarget{Kind: TargetFirstContact, Key: k, Layout: r.Layout, ContactHint: r.ContactHint}, r.Frames)
-	if errors.Is(err, ErrNoSink) {
+	err := n.deliver(ctx, DeliveryTarget{Kind: TargetFirstContact, Key: k, Layout: r.Layout, ContactHint: r.ContactHint,
+		MeshNode: r.MeshNode}, r.Frames)
+	switch {
+	case errors.Is(err, ErrNoSink):
 		n.log.Debug("request queued; no transport attached", "buddy", k.KeyID())
+		return err
+	case errors.Is(err, errRequestHeld):
+		// Not an attempt: its next mesh send isn't due yet.
+		n.log.Debug("request held for its mesh backoff", "buddy", k.KeyID())
 		return err
 	}
 	var msg string
@@ -787,8 +890,10 @@ func (n *Node) UnblockBuddy(ctx context.Context, sel string) (store.Buddy, error
 // are never sealed again, so asking again is a new, unlinkable request. It
 // is stored in place of the unanswered ones, which are abandoned and never
 // sent again, then handed to the transports, like AddBuddyWith's. It goes
-// where the latest request went (its contact hint), else to the verified
-// handle's inbox hint, else wherever the transports can find the key.
+// where the latest request went (its contact hint and mesh node), else to
+// the verified handle's inbox hint, else wherever the transports can find
+// the key. Being new, it goes by mesh at once, whatever backoff the
+// abandoned ones were in (docs/mesh.md, "Buddy requests").
 //
 // Other states fail: pending_in and accepted with ErrNotPending, blocked
 // with ErrBlocked.
@@ -804,8 +909,9 @@ func (n *Node) ResendRequest(ctx context.Context, sel, greeting string) (AddedBu
 		return AddedBuddy{Buddy: b}, err
 	}
 	var contact string
+	var meshNode uint32
 	if r, err := n.store.LatestRequest(ctx, b.ID); err == nil {
-		contact = r.ContactHint
+		contact, meshNode = r.ContactHint, r.MeshNode
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return AddedBuddy{}, err
 	}
@@ -815,7 +921,7 @@ func (n *Node) ResendRequest(ctx context.Context, sel, greeting string) (AddedBu
 			contact = a.String()
 		}
 	}
-	req, err := n.sealRequest(b.Key, greeting, contact)
+	req, err := n.sealRequest(b.Key, greeting, contact, meshNode)
 	if err != nil {
 		return AddedBuddy{}, err
 	}

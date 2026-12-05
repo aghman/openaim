@@ -870,24 +870,15 @@ func (s *netState) updateReach(id int64, k identity.PublicKey, r *pb.Reach) {
 
 // Deliver implements FrameSink over the network. First contacts go to the
 // contact hint (a relay circuit ending in /p2p/<their peer ID>) or the
-// target's REACH; buddy frames along the buddy's route. It hands the frames
-// to a background send and returns: a failure shows up as no answer, and
-// RedeliverRequests (or the router) sends again.
+// target's REACH, or by radio (deliverFirstContact); buddy frames along the
+// buddy's route. It hands the frames to a background send and returns: a
+// failure shows up as no answer, and RedeliverRequests (or the router)
+// sends again.
 func (s *netState) Deliver(_ context.Context, to DeliveryTarget, frames [][]byte) error {
 	var ai lpeer.AddrInfo
 	switch to.Kind {
 	case TargetFirstContact:
-		if !s.ip() {
-			return errFirstContactNoIP
-		}
-		var err error
-		if ai, err = firstContactAddr(to); err != nil {
-			return err
-		}
-		// Publish for the buddy we asked, so they find us once they accept.
-		if p, err := s.n.pair(to.Key); err == nil {
-			s.setPair(p)
-		}
+		return s.deliverFirstContact(to, frames) // net_firstcontact.go
 	case TargetBuddy:
 		id, err := s.idOf(s.ctx, to.Key)
 		if err != nil {
@@ -916,10 +907,6 @@ func (s *netState) Deliver(_ context.Context, to DeliveryTarget, frames [][]byte
 	}
 	return nil
 }
-
-// errFirstContactNoIP: radio-only, a buddy request can't go yet; it stays
-// queued and is resent (RedeliverRequests).
-var errFirstContactNoIP = errors.New("daemon: buddy requests need IP for now (running radio-only); it stays queued")
 
 // firstContactAddr is where a first contact goes.
 func firstContactAddr(to DeliveryTarget) (lpeer.AddrInfo, error) {

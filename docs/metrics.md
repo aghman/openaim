@@ -102,6 +102,7 @@ buddy's tag), `auth` (AEAD or signature), `replay` (not newer than the last acce
 | `openaim_mesh_frames_in_total`, `openaim_mesh_frames_out_total` | OpenAIM frames received from the radio; frames handed to it (DMs and broadcasts, beacons included) |
 | `openaim_mesh_send_failures_total` | frames the radio refused, or the link failed to take |
 | `openaim_mesh_ip_frames_dropped_total` | IP-layout frames heard on the mesh, where they never belong (dropped) |
+| `openaim_mesh_requests_sent_total` | buddy requests (first contacts) sent by mesh, as a DM or a broadcast (docs/mesh.md, "Buddy requests") |
 | `openaim_airtime_<class>_{sent,failed,stale,superseded,canceled}_total`, `openaim_airtime_<class>_queued` | the airtime governor, per class (`im`, `ack`, `presence`, `profile`, `nearby`); registered when the radio first connects |
 | `openaim_airtime_{budget,used,local_used}_seconds`, `openaim_airtime_busy` | gauges: the hourly budget, airtime counted against it, our own estimate, and whether the channel is too busy for the low classes |
 | `openaim_radio_channel_utilization_percent`, `openaim_radio_air_util_tx_percent`, `openaim_radio_queue_free` | gauges: the radio's own telemetry |

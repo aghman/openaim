@@ -200,7 +200,7 @@ Existing buddies are protected by pinning and see the "moved" warning.
 
 ### 5.4 Adding buddies and first contact
 
-- **Invite link / QR:** `openaim:add/<b32 identity key>?h=<handle>&c=<contact hint>`. The contact hint is a relay-circuit address or mailbox address, *never* a direct home IP. Scanning a QR in person also verifies the safety number.
+- **Invite link / QR:** `openaim:add/<b32 identity key>?h=<handle>&c=<contact hint>&m=<mesh node>`. The contact hint is a relay-circuit address or mailbox address, *never* a direct home IP. The optional mesh node (with a radio) is where a request can go as a mesh DM (docs/mesh.md). Scanning a QR in person also verifies the safety number.
 - **By handle:** resolve the handle (§5.3) to the key and inbox hint, then send a first-contact message (§8.5) to the inbox.
 - **Nearby:** opt-in Nearby adverts on LAN (mDNS) and mesh (§8.6) list strangers you can add. They're **off by default** because they announce your presence to everyone in range.
 - **Approval required:** like AIM's authorization feature, nothing about your presence is shared until you accept. **Accepting** sets up a buddy relationship:

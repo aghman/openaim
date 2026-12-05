@@ -34,6 +34,9 @@ type OutRequest struct {
 	MsgID       frame.MsgID
 	Layout      frame.Layout
 	ContactHint string // where to send it, or ""
+	// MeshNode is the Meshtastic node to send it to as a mesh DM (from the
+	// invite link), or 0: by mesh, it is then broadcast.
+	MeshNode    uint32
 	SentTS      uint32 // inner timestamp (OpenAIM-epoch seconds)
 	State       RequestState
 	Attempts    int
@@ -74,9 +77,9 @@ func insertRequest(ctx context.Context, tx *sql.Tx, buddyID int64, r *OutRequest
 	}
 	now := time.Now()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO request_out (buddy_id, e, msg_id, layout, frag_count, contact_hint, sent_ts, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		buddyID, r.E[:], r.MsgID[:], int(r.Layout), len(r.Frames), nullString(r.ContactHint), r.SentTS, now.UnixMilli())
+		`INSERT INTO request_out (buddy_id, e, msg_id, layout, frag_count, contact_hint, mesh_node, sent_ts, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		buddyID, r.E[:], r.MsgID[:], int(r.Layout), len(r.Frames), nullString(r.ContactHint), nullNode(r.MeshNode), r.SentTS, now.UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -144,7 +147,15 @@ func (s *Store) ReplaceRequest(ctx context.Context, buddyID int64, r *OutRequest
 	})
 }
 
-const reqCols = "id, buddy_id, e, msg_id, layout, contact_hint, sent_ts, state, attempts, created_at, last_attempt, last_error"
+const reqCols = "id, buddy_id, e, msg_id, layout, contact_hint, mesh_node, sent_ts, state, attempts, created_at, last_attempt, last_error"
+
+// nullNode is a mesh node number for the database: NULL for none (0).
+func nullNode(n uint32) any {
+	if n == 0 {
+		return nil
+	}
+	return int64(n)
+}
 
 // scanRequests reads request_out rows (reqCols, without frames) and closes
 // them.
@@ -157,13 +168,14 @@ func scanRequests(rows *sql.Rows) ([]*OutRequest, error) {
 		var layout int
 		var hint, lastErr sql.NullString
 		var created int64
-		var last sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.BuddyID, &e, &id, &layout, &hint, &r.SentTS, &r.State, &r.Attempts, &created, &last, &lastErr); err != nil {
+		var last, node sql.NullInt64
+		if err := rows.Scan(&r.ID, &r.BuddyID, &e, &id, &layout, &hint, &node, &r.SentTS, &r.State, &r.Attempts, &created, &last, &lastErr); err != nil {
 			return nil, err
 		}
 		copy(r.E[:], e)
 		copy(r.MsgID[:], id)
 		r.Layout, r.ContactHint, r.LastError = frame.Layout(layout), hint.String, lastErr.String
+		r.MeshNode = uint32(node.Int64)
 		r.CreatedAt = time.UnixMilli(created)
 		if last.Valid {
 			r.LastAttempt = time.UnixMilli(last.Int64)

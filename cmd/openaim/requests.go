@@ -48,8 +48,9 @@ or NO_COLOR for the plain form), then prints the link under it. The
 contact hint is a relay-circuit or mailbox address, never your own IP
 address; by default it is the daemon's current relay reservation, and
 --contact overrides it. --handle adds your handle (whoever adds you
-verifies it). With --json and --qr, the result has a "qr" field: the
-plain drawing, one line per row.
+verifies it). With a radio, the link also names its node (&m=<node>), so
+a request can reach you over the mesh. With --json and --qr, the result
+has a "qr" field: the plain drawing, one line per row.
 `,
 	setup: func(fs *flag.FlagSet) runFunc {
 		h := fs.String("handle", "", "your handle to include")

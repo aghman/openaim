@@ -113,6 +113,30 @@ func TestRadioDMAck(t *testing.T) {
 	}
 }
 
+// A DM without want_ack reaches the node, and asks its firmware for no
+// ack.
+func TestRadioDMNoAck(t *testing.T) {
+	_, frs := newMeshRadios(t, meshtest.MeshOptions{Seed: 1}, 0xA, 0xB)
+	rs := startAll(t, frs, mesh.RadioConfig{})
+	a, b := rs[0], rs[1]
+	if err := a.SendDMNoAck(ctxT(t), 0xB, []byte("psst")); err != nil {
+		t.Fatal(err)
+	}
+	f := expectNext(t, b, "psst")
+	if f.From != 0xA || f.To != 0xB || f.Broadcast() {
+		t.Errorf("frame %+v", f)
+	}
+	sent := frs[0].Sent()
+	if p := sent[len(sent)-1]; p.GetWantAck() || p.GetTo() != 0xB || p.GetChannel() != 1 {
+		t.Errorf("sent packet %v", p)
+	}
+	for _, node := range []uint32{0, 0xA, mesh.BroadcastAddr} {
+		if err := a.SendDMNoAck(ctxT(t), node, []byte("x")); !errors.Is(err, mesh.ErrBadDestination) {
+			t.Errorf("to %08x: %v", node, err)
+		}
+	}
+}
+
 func TestRadioDMOnPrimary(t *testing.T) {
 	_, frs := newMeshRadios(t, meshtest.MeshOptions{Seed: 1}, 0xA, 0xB)
 	a := startRadio(t, frs[0], mesh.RadioConfig{DMOnPrimary: true})

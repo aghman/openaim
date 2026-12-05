@@ -452,15 +452,19 @@ type AddedBuddy struct {
 //   - By key and handle: the key is added; the handle is kept only if it
 //     verifies and proves that key. Otherwise HandleDropped says why.
 //   - By invite link: as by key, with the link's handle (if any) as the
-//     claimed handle and its contact hint as where to send the request.
+//     claimed handle, and its contact hint and mesh node as where to send
+//     the request.
 //
 // The buddy starts pending_out, and a BUDDY_REQUEST is sealed once as a
 // FIRST_CONTACT, persisted with the buddy and handed to the transports. It
 // goes to the invite's contact hint, else the verified handle record's inbox
-// hint, else wherever the transports can find the key. If the key is
-// already pending_in (they asked first), adding it accepts their request.
+// hint, else wherever the transports can find the key; with a radio, by
+// mesh when IP can't take it, as a DM to the invite's mesh node or else a
+// broadcast (docs/mesh.md, "Buddy requests"). If the key is already
+// pending_in (they asked first), adding it accepts their request.
 func (n *Node) AddBuddyWith(ctx context.Context, o AddBuddyOptions) (AddedBuddy, error) {
 	var contact string
+	var meshNode uint32
 	if strings.TrimSpace(o.Invite) != "" {
 		in, err := invite.Parse(o.Invite)
 		if err != nil {
@@ -480,7 +484,7 @@ func (n *Node) AddBuddyWith(ctx context.Context, o AddBuddyOptions) (AddedBuddy,
 		if strings.TrimSpace(o.Handle) == "" {
 			o.Handle = in.Handle
 		}
-		contact = in.Contact
+		contact, meshNode = in.Contact, in.Mesh
 	}
 	if err := body.Validate(&pb.BuddyRequest{Greeting: o.Greeting}); err != nil {
 		return AddedBuddy{}, fmt.Errorf("%w: greeting: %v", ErrInvalid, err)
@@ -547,7 +551,7 @@ func (n *Node) AddBuddyWith(ctx context.Context, o AddBuddyOptions) (AddedBuddy,
 			n.log.Warn("handle's inbox hint is not a multiaddr; ignoring it", "handle", h, "err", err)
 		}
 	}
-	req, err := n.sealRequest(k, o.Greeting, contact)
+	req, err := n.sealRequest(k, o.Greeting, contact, meshNode)
 	if err != nil {
 		return AddedBuddy{}, err
 	}

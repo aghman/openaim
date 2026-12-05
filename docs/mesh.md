@@ -56,6 +56,7 @@ The radio's `DeviceMetrics` and `QueueStatus` feed `Governor.Observe`.
 | Traffic | Governor class | Sent by |
 |---------|----------------|---------|
 | IM frames, DM or broadcast | `IM` | `Radio.StartDM` (want_ack) / `Radio.Broadcast` |
+| Buddy requests (`FIRST_CONTACT`), DM or broadcast | `IM` | `Radio.SendDMNoAck` / `Radio.Broadcast` |
 | ACK broadcasts | `Ack` | `Radio.Broadcast` |
 | Presence beacons | `Presence`, key `beacon`, stale after 5 min | `Radio.Broadcast` |
 
@@ -70,8 +71,9 @@ message go one at a time; a DM stops at the first frame the radio couldn't get a
 
 Frames from the radio take the same path as frames from IP sessions (`handleFrameVia`), with the arrival route the
 router acks by: a DM to our node is `ViaMeshDM`, anything else `ViaMeshBroadcast` (design §8.8). Kind 4 (`BEACON`)
-goes to the beacon receiver (`handleBeaconFrame`). IP-layout kinds (`DATA_IP`, `FIRST_CONTACT_IP`) never belong on
-the mesh and are dropped.
+goes to the beacon receiver (`handleBeaconFrame`). Kind 3 (`FIRST_CONTACT`) takes the first-contact path
+([Buddy requests](#buddy-requests)). IP-layout kinds (`DATA_IP`, `FIRST_CONTACT_IP`) never belong on the mesh and are
+dropped.
 
 A packet's Meshtastic `from` is unauthenticated, so **reachability is never learned from it** (design §7.1).
 
@@ -97,6 +99,63 @@ can take any route. A longer one, up to the IP layout's capacity, is sealed in t
 (`Message.ip_only`). While such a message's buddy is reachable only by radio, the router holds it and the daemon
 publishes `message_updated` with `waiting: "ip-only"`. `openaim send` notes on stderr that a message is IP-only;
 history, `watch` and the TUI show it, and show `via radio` / `by radio` for messages sent over the mesh.
+
+## Buddy requests
+
+A buddy request is a `FIRST_CONTACT` (spec/wire.md §11), sealed once and resent as the same bytes until it is answered
+or leaves the 14-day window (`RedeliverRequests`, every `RedeliverInterval`, 10 min). `deliverFirstContact`
+(internal/daemon/net_firstcontact.go) decides each send:
+
+1. **IP first.** A request with an IP target (the invite's contact hint, or a handle's inbox hint) goes there over
+   IP, as without a radio. Radio-only (`--no-ip`) IP is never tried, so every send is a mesh send.
+2. **The mesh when IP can't take it.** With the radio connected, a mesh-layout request that has no IP target, or
+   whose IP send just failed, goes by mesh, in exactly one way:
+   - as a **DM to the recipient's node** if the invite link named one (its `m` parameter, below);
+   - else as a **broadcast** on the OpenAIM channel. Every OpenAIM node in range tries it (one X25519 a
+     fragment, under its first-contact rate limit) and only the recipient can open it.
+
+   Never both, and never a DM to a node learned any other way: a stranger's Meshtastic `from` and NodeDB are
+   unauthenticated, and a pending request has no REACH or beacon from them.
+3. **Mesh sends back off.** The first goes at once; then one after `RedeliverInterval`, and twice the gap each time,
+   up to `RequestMeshMaxGap` (6 h): about four a day for a request that has waited a few hours. IP retries are not
+   limited. The backoff lives in memory, so after a restart each request may go by mesh once at once.
+   `ResendRequest` seals a new request (new `e` and `msg_id`), which goes at once.
+4. **IP-layout requests never go on the mesh.**
+
+Mesh sends go through the airtime governor as `IM` traffic. The DM is sent **without want_ack**, so the
+recipient's radio sends no routing ACK: an unaccepted first contact costs the recipient no airtime (design §5.4, §7.5).
+Nothing confirms delivery; the backed-off resends stand in for that. `openaim_mesh_requests_sent_total` counts them.
+
+**Fitting the mesh.** A request is sealed in the mesh layout when it fits two fragments (236 B of inner payload,
+229 B of body). Without a radio a request that doesn't fit is sealed in the IP layout, as before. With a radio
+(connected or not) the daemon first trims it (`trimForMesh`), leaving out in turn, only as far as needed:
+
+1. the recovery key, and then CAPS: both travel again in the `BUDDY_ACCEPT` the requester sends back once
+   accepted (spec/wire.md §11.6);
+2. the REACH's IP addresses, last first (relay circuits come first), then its IP hint. The mesh hint stays, so the
+   accept can come back by radio; the accepter finds us on IP by rendezvous lookups.
+
+The display name and greeting are never cut. A request still too big (a long name with a long greeting) is sealed in
+the IP layout and is IP-only: the daemon logs it, and with no IP target it stays queued.
+
+**Invite links name our node.** With a radio that has connected, `CreateInvite` adds `m=<node>` (eight lowercase hex
+digits) to the link: `openaim:add/<key>?h=<handle>&c=<contact hint>&m=a1b2c3d4`. The node is vouched for the way
+the key is, by whoever handed over the link, and a wrong one only sends a request that nobody else can open to the
+wrong radio. Links without `m` parse as before; builds older than `m` refuse links with it (an unknown parameter),
+which is why it is added only with a radio. The node is stored with the request (`request_out.mesh_node`), and
+`ResendRequest` reuses it.
+
+**Receiving.** Kind 3 frames from the radio take the same path as from IP: the per-transport rate limit (the `mesh`
+bucket), trial decryption, dedup and reassembly (`handleFirstContact`). Nothing is ever sent in reply, on any route:
+not an ACK, not a duplicate's answer. The request waits as `pending_in` until the user accepts; the `BUDDY_ACCEPT`
+then goes through the router, by mesh DM to the node in the request's REACH (heard: the request itself came from
+it) when IP can't take it. A crossed request (both added each other) is an acceptance, and its `BUDDY_ACCEPT` goes
+the same way.
+
+`TestRadioBuddyRequestOverMesh` and `TestRadioOnlyBuddyRequestOverMesh`, `TestRadioBuddyRequestBroadcast` and
+`TestRadioBuddyRequestResend` (internal/daemon/net_firstcontact_test.go) cover two daemons with radios and no IP
+route (or no IP transport at all) becoming buddies by invite and talking, the broadcast with no node, and both
+kinds of resend.
 
 ## Status and metrics
 
@@ -165,8 +224,9 @@ internal/daemon/network.go, shared by both modes):
   unset and `Status.radio` set. Lookups (`openaim lookup`) and rotations fail with `OFFLINE`. The router's and
   presence's metrics are there; the IP transport's (`openaim_ip_*` gauges and session counters, DHT, reservations)
   aren't registered.
-- **Buddy requests** need IP for now: a request made radio-only stays queued and is resent as usual
-  (`RedeliverRequests`). Buddies already on the list chat and see each other's presence over the mesh.
+- **Buddy requests** go by mesh ([Buddy requests](#buddy-requests)): IP is never tried, so every mesh-layout request
+  goes as a DM to the invite's node, or a broadcast, from the first send; an IP-only one (too big for the mesh)
+  stays queued. Our REACH in it names only our node, so the `BUDDY_ACCEPT` comes back by radio.
 
 The daemon starts and stops cleanly with the radio not there yet: it retries the connection with backoff as above,
 and messages wait until the radio is up. `TestRadioOnly`, `TestRadioOnlyNoRadioYet` and `TestRadioOnlyRadioGone`
@@ -175,3 +235,4 @@ and messages wait until the radio is up. `TestRadioOnly`, `TestRadioOnlyNoRadioY
 ## Not yet
 
 - A config-file setting for the radio.
+- A switch to send a buddy request by radio even when IP can take it.

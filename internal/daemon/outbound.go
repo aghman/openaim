@@ -26,8 +26,9 @@ type TargetKind int
 
 const (
 	// TargetFirstContact: FIRST_CONTACT frames to a key that isn't a buddy
-	// yet, through ContactHint if known. Transports must never answer or
-	// retry such a request on mesh on the recipient's behalf.
+	// yet, through ContactHint if known, else (or if that fails) by mesh,
+	// to MeshNode if known. Transports must never answer or retry such a
+	// request on mesh on the recipient's behalf.
 	TargetFirstContact TargetKind = iota + 1
 	// TargetBuddy: DATA frames to a buddy, routed by the send policy
 	// (design §7.2) using Reach.
@@ -54,6 +55,10 @@ type DeliveryTarget struct {
 	// ContactHint, for a first contact, is a multiaddr to deliver to (an
 	// invite's relay circuit or mailbox, or a handle's inbox hint), or "".
 	ContactHint string
+	// MeshNode, for a first contact, is the Meshtastic node to send it to
+	// as a mesh DM (from the invite link), or 0: by mesh, it is broadcast
+	// (docs/mesh.md, "Buddy requests").
+	MeshNode uint32
 	// Reach is the recipient's best-known reachability, learnt only from
 	// authenticated frame content (design §7.1), or nil.
 	Reach *pb.Reach

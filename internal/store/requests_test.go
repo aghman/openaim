@@ -13,7 +13,7 @@ func TestRequestsOut(t *testing.T) {
 	s := open(t, ":memory:")
 	k := key(t, 1)
 	r := &OutRequest{E: [32]byte{1}, MsgID: frame.MsgID{2}, Layout: frame.LayoutMesh, ContactHint: "/dns4/x.example/tcp/1",
-		SentTS: 100, Frames: [][]byte{{0x63, 1}, {0x63, 2}}}
+		MeshNode: 0xA1B2C3D4, SentTS: 100, Frames: [][]byte{{0x63, 1}, {0x63, 2}}}
 	check := HandleCheck{Status: HandleVerified, LastResult: HandleVerified, CheckedAt: testNow, NextCheck: testNow.Add(time.Hour), InboxHint: "/dns4/i.example/tcp/1"}
 	id, err := s.AddBuddyRequesting(ctx, Buddy{Key: k, Handle: "a.example.com", State: PendingOut}, &check, r)
 	if err != nil || r.ID == 0 || r.State != RequestQueued || r.BuddyID != id {
@@ -35,7 +35,7 @@ func TestRequestsOut(t *testing.T) {
 	}
 	rs, err := s.Requests(ctx, id)
 	if err != nil || len(rs) != 1 || !bytes.Equal(rs[0].Frames[1], []byte{0x63, 2}) || rs[0].E != r.E || rs[0].MsgID != r.MsgID ||
-		rs[0].ContactHint != r.ContactHint || rs[0].SentTS != 100 || rs[0].Layout != frame.LayoutMesh {
+		rs[0].ContactHint != r.ContactHint || rs[0].MeshNode != 0xA1B2C3D4 || rs[0].SentTS != 100 || rs[0].Layout != frame.LayoutMesh {
 		t.Fatalf("requests %+v %v", rs, err)
 	}
 	if err := s.RecordRequestAttempt(ctx, r.ID, testNow, "no route"); err != nil {
