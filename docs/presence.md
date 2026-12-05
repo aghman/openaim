@@ -91,7 +91,12 @@ buddy online by itself.
   `HeardLive`, which does for a buddy shown present what `ReceivedLive` does: it cancels a running grace, and keeps
   them present for `MeshTimeout`. It changes nothing shown, and a buddy shown offline stays offline: the message
   carries no state, and their next beacon brings them back. So a buddy who drops off IP and goes on talking over
-  the radio isn't shown offline at the end of the grace while their last beacon is old (openaim-2zy.10).
+  the radio isn't shown offline at the end of the grace while their last beacon is old (openaim-2zy.10). A
+  PRESENCE body in such a message goes to `ReceivedLive`, as a beacon's does.
+- **Radio only** (`openaimd run --no-ip`, docs/mesh.md): there are no sessions, so the inputs are beacons, mesh
+  traffic and PRESENCE bodies by mesh only. No door-close grace ever starts from a session, and nothing is sent to
+  buddies by the tracker (our beacons say it); a buddy goes offline `MeshTimeout` after they were last heard live,
+  or at once on an OFFLINE beacon.
 - **Stale bodies:** a PRESENCE whose `(timestamp, seq)` is not after the last applied one returns `ErrStale`.
   One exception: once a buddy has been OFFLINE for longer than the grace, any stamp is accepted again, so a
   buddy whose clock stepped back recovers. Replays are already stopped by the frame layer's dedup.

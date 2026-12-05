@@ -386,7 +386,7 @@ func (r *Router) sendAcks(buddyID int64, mesh bool, l *lease) {
 		layout = frame.LayoutMesh
 	} else {
 		var ok bool
-		if route, ok = r.cfg.Reach.IPRoute(buddyID, r.clock.Now()); !ok {
+		if route, ok = r.ipRoute(buddyID, r.clock.Now()); !ok {
 			drop(&r.n.ackNoRoute)
 			return
 		}

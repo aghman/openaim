@@ -37,7 +37,9 @@ openaimd run --metrics-listen 127.0.0.1:9464     # Prometheus text format at htt
 
 ## Metrics
 
-Counters end in `_total`.
+Counters end in `_total`. A daemon running radio-only (`openaimd run --no-ip`, docs/mesh.md) registers no gauges or
+session counters of the IP transport (`openaim_ip_*` read from the sessions, `openaim_dht_routing_table_peers`,
+`openaim_relay_reservations_active`); the IP counters it keeps itself stay at zero.
 
 **Inbound frames** (labels `kind`, `transport`), counted where the frame layer accepts or drops each frame:
 

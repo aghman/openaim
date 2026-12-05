@@ -4,7 +4,8 @@
 // this package knows nothing about gRPC.
 //
 // With Config.Network set, Open also brings up the IP transport and the
-// router, rendezvous and presence on it (network.go); without it the node
+// router, rendezvous and presence on it (network.go), or radio-only the
+// router and presence on the radio alone; without it the node
 // runs offline: sent messages are sealed and queued in the store, and
 // inbound frames enter through HandleFrame.
 package daemon
@@ -96,8 +97,10 @@ type Config struct {
 	// means DefaultMaxPendingRequests.
 	MaxPendingRequests int
 
-	// Network, if set, runs the IP transport (network.go). It is then the
-	// FrameSink, and gives Reach and ContactHint unless those are set.
+	// Network, if set, runs the transports (network.go): the IP transport,
+	// unless NetworkOptions.NoIP, and the radio, if NetworkOptions.Radio.
+	// It is then the FrameSink, and gives Reach and ContactHint unless
+	// those are set.
 	Network *NetworkOptions
 }
 

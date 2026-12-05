@@ -602,15 +602,18 @@ func (s *netState) beaconMeshHint(buddyID int64, node uint32, at time.Time) {
 // however late, so an old one only says the buddy was there once. A
 // buddy who dropped off IP and goes on talking over the radio isn't shown
 // offline at the end of the door-close grace, nor at the heartbeat
-// timeout, before their next beacon.
-func (s *netState) meshHeardLive(k identity.PublicKey, in frame.Inner) {
+// timeout, before their next beacon. It reports whether the message was
+// proof of life: then a PRESENCE body in it is applied as a beacon's is
+// (receiveControl).
+func (s *netState) meshHeardLive(k identity.PublicKey, in frame.Inner) bool {
 	skew := s.n.now().Sub(frame.TimeOf(in.Time))
 	if skew > BeaconLiveSkew || skew < -BeaconLiveSkew {
-		return
+		return false
 	}
 	if err := s.pres.HeardLive(k); err != nil && !errors.Is(err, presence.ErrNotAccepted) && !errors.Is(err, presence.ErrClosed) {
 		s.log.Debug("proof of life from the mesh", "buddy", k.KeyID(), "err", err)
 	}
+	return true
 }
 
 // ---- status and metrics

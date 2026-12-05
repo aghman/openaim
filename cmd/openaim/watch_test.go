@@ -172,9 +172,12 @@ func TestStatusNetworkLine(t *testing.T) {
 		{&pb.NetworkStatus{Relays: []*pb.RelayStatus{{PeerId: "r", LastError: "refused"}}}, "connecting (no peers yet), 0 sessions, DHT 0 peers"},
 		{&pb.NetworkStatus{Public: true, DhtRoutingTable: 40}, "online as a public relay and bootstrap node, 0 sessions, DHT 40 peers"},
 	} {
-		if got := networkSummary(c.n).text; got != c.want {
+		if got := networkSummary(c.n, nil).text; got != c.want {
 			t.Errorf("networkSummary(%v) = %q, want %q", c.n, got, c.want)
 		}
+	}
+	if got := networkSummary(nil, &pb.RadioStatus{Spec: "/dev/ttyUSB0"}).text; got != "IP off, radio only (openaimd run --no-ip)" {
+		t.Errorf("radio-only network line %q", got)
 	}
 
 	// The verbose rows come under the summary line.
@@ -182,7 +185,7 @@ func TestStatusNetworkLine(t *testing.T) {
 	label := func(l string) cell { return cell{text: l} }
 	n := &pb.NetworkStatus{PeerId: "12D3Koo\x1bW", Generation: 2, RelayAddrs: []string{"a"}, SessionsUp: 3, DhtRoutingTable: 12,
 		Relays: []*pb.RelayStatus{{PeerId: "relay1", Reserved: true}}, ContactHint: "/dns4/r/p2p-circuit"}
-	tb.row(label("Network"), networkSummary(n))
+	tb.row(label("Network"), networkSummary(n, nil))
 	networkRows(tb, label, n)
 	var b strings.Builder
 	tb.write(&b, style{})

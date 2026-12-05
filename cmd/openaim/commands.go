@@ -72,7 +72,8 @@ var cmdStatus = &command{
 	name: "status", synopsis: "[--verbose]", summary: "show our identity, presence, counts and network",
 	help: `Prints the identity key and key ID, presence, buddy count (and how many
 buddies have handle warnings), queued messages, and one line on the
-network, e.g. "online via relay, 3 sessions, DHT 12 peers" or "offline".
+network, e.g. "online via relay, 3 sessions, DHT 12 peers", "offline" or,
+radio-only (openaimd run --no-ip), "IP off, radio only".
 With a radio (openaimd run --radio) a line on it, e.g. "connected, node
 !a1b2c3d4, US LONG_FAST, channel 12% busy", and any warnings about its
 setup (an MQTT uplink, a node name that names you, no region set).
@@ -110,7 +111,7 @@ latency, relay resets, handle warnings ("openaim metrics" has them all).
 				t.row(label("Warnings"), cell{text: fmt.Sprintf("⚠ %d buddy handle(s) moved or unverified (openaim buddies)", w), color: yellow})
 			}
 			t.row(label("Queued"), cell{text: fmt.Sprintf("%d message(s)", st.GetQueuedMessages())})
-			t.row(label("Network"), networkSummary(st.GetNetwork()))
+			t.row(label("Network"), networkSummary(st.GetNetwork(), st.GetRadio()))
 			if r := st.GetRadio(); r != nil {
 				t.row(label("Radio"), radioSummary(r))
 				for _, w := range r.GetWarnings() {
@@ -701,9 +702,13 @@ var cmdVersion = &command{
 }
 
 // networkSummary is status's one line on the IP transport: whether we are
-// reachable and how, sessions and DHT peers.
-func networkSummary(n *pb.NetworkStatus) cell {
-	if n == nil {
+// reachable and how, sessions and DHT peers. r is the radio, if any: with
+// one and no IP transport the daemon runs radio-only.
+func networkSummary(n *pb.NetworkStatus, r *pb.RadioStatus) cell {
+	switch {
+	case n == nil && r != nil:
+		return cell{text: "IP off, radio only (openaimd run --no-ip)", color: dim}
+	case n == nil:
 		return cell{text: "offline (openaimd run --offline)", color: dim}
 	}
 	reserved := len(n.GetRelayAddrs()) > 0

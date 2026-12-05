@@ -56,10 +56,13 @@ const (
 	noAckMemory = 4096
 )
 
-// Config configures a Router. Store, Transport, Reach and Seal are
-// required; zero values elsewhere mean the defaults.
+// Config configures a Router. Store, Reach and Seal are required, and a
+// Transport or a Mesh; zero values elsewhere mean the defaults.
 type Config struct {
-	Store     *store.Store
+	Store *store.Store
+	// Transport sends over IP. nil means there is no IP transport (a
+	// radio-only daemon): IP routes are never taken, whatever Reach says,
+	// and only the mesh carries messages and ACKs.
 	Transport Transport
 	Reach     Reachability
 	Seal      Sealer
@@ -91,8 +94,11 @@ type Config struct {
 }
 
 func (c Config) withDefaults() (Config, error) {
-	if c.Store == nil || c.Transport == nil || c.Reach == nil || c.Seal == nil {
-		return c, errors.New("router: Store, Transport, Reach and Seal are required")
+	if c.Store == nil || c.Reach == nil || c.Seal == nil {
+		return c, errors.New("router: Store, Reach and Seal are required")
+	}
+	if c.Transport == nil && c.Mesh == nil {
+		return c, errors.New("router: a Transport or a Mesh is required")
 	}
 	if c.Clock == nil {
 		c.Clock = realClock{}
@@ -572,6 +578,15 @@ func (r *Router) transportSend(ctx context.Context, l *lease, route Route, frame
 	return r.cfg.Transport.Send(sctx, route, frames)
 }
 
+// ipRoute is the buddy's IP route at now, if there is one and an IP
+// transport to take it.
+func (r *Router) ipRoute(id int64, now time.Time) (Route, bool) {
+	if r.cfg.Transport == nil {
+		return Route{}, false
+	}
+	return r.cfg.Reach.IPRoute(id, now)
+}
+
 // setRetryLocked arms the buddy's flush timer for wake (zero: none).
 func (r *Router) setRetryLocked(id int64, st *bstate, wake time.Time) {
 	if st.retry != nil {
@@ -668,7 +683,7 @@ func (r *Router) flush(id int64, force forceFlags, l *lease) time.Time {
 		return wake
 	}
 
-	route, ipOK := r.cfg.Reach.IPRoute(id, now)
+	route, ipOK := r.ipRoute(id, now)
 	if ipOK && now.Before(routeRetryAt) {
 		ipOK = false
 		at(routeRetryAt)

@@ -13,7 +13,8 @@ take:
    that may need a dial. A dial costs at most `DialTimeout`, which is cheap next to airtime. After a Transport
    failure, IP backs off (the same exponential backoff as messages), and **the same message falls through to the
    mesh in the same flush**. At most `Window` messages await an ACK. Retries carry only the fragments the ACK bitmap
-   lacks.
+   lacks. A router with no `Transport` (a radio-only daemon, `openaimd run --no-ip`, docs/mesh.md) never takes this
+   rule, whatever `IPRoute` says, nor sends an ACK over IP; it needs a `Mesh` then.
 2. **Mesh**, for messages sealed in the **mesh layout** only, when a radio is connected (`MeshSender.Available`):
    - **DM**, when the buddy's node number is known from authenticated content and our radio heard that node within
      `ReachTable.HeardWindow` (default 2 h; `NodeDB`).

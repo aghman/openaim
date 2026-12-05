@@ -6,6 +6,7 @@
 //	openaimd init --restore     restore an identity from its phrase (no recovery key)
 //	openaimd init --restore-backup FILE   restore an identity and its recovery key
 //	openaimd [run]              unlock the identity, join the network and serve the API
+//	                            (--radio adds a radio, --radio with --no-ip runs on it alone)
 //	openaimd network init       write network.json (bootstrap and relay nodes) to edit
 //	openaimd version
 package main
@@ -55,6 +56,12 @@ Usage:
                                       serve the local API
   openaimd network init [flags]       write the network config template (network.json)
   openaimd version                    print the version
+
+What run joins:
+  (default)               the IP network: relays and the DHT (network.json)
+  --radio SPEC            the IP network and a Meshtastic radio
+  --radio SPEC --no-ip    the radio alone, no internet (docs/mesh.md)
+  --offline               nothing: messages stay queued (for maintenance)
 
 Common flags:
   --data-dir DIR          data directory (default: $OPENAIM_DATA_DIR, else per-OS)
@@ -282,7 +289,9 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 	registry := fs.String("registry", "", "default handle registry domain: handles one label under it show as just that label (default: none)")
 	displayName := fs.String("display-name", "", "the name your buddy requests and accepts offer (at most 64 bytes)")
 	contactHint := fs.String("contact-hint", "", "contact hint for invite links: a relay-circuit or mailbox multiaddr, never your own IP address")
-	offline := fs.Bool("offline", false, "don't join the network: messages stay queued (for maintenance)")
+	offline := fs.Bool("offline", false, "don't join any network, IP or radio: messages stay queued (for maintenance)")
+	noIP := fs.Bool("no-ip", false, "radio only: don't use the internet (no libp2p host, DHT, rendezvous or relay); "+
+		"needs --radio, which then carries every message (see docs/mesh.md)")
 	public := fs.Bool("public", false, "run a public relay and DHT bootstrap node: a fixed peer ID (network.key in the data dir), "+
 		"DHT server mode and a circuit relay service, listening on port 4001 unless --listen says otherwise; "+
 		"for operators of publicly reachable machines")
@@ -363,9 +372,18 @@ func runDaemon(ctx context.Context, args []string, e env) error {
 	}
 	var network *daemon.NetworkOptions
 	switch {
-	case *offline && (*public || len(listen) > 0 || *natPortMap || radioOpts != nil):
-		fmt.Fprintln(e.stderr, "openaimd run: --offline takes no network flags (--radio included)")
+	case *offline && (*public || len(listen) > 0 || *natPortMap || radioOpts != nil || *noIP):
+		fmt.Fprintln(e.stderr, "openaimd run: --offline takes no network flags (--radio and --no-ip included)")
 		return errUsage
+	case *noIP && radioOpts == nil:
+		fmt.Fprintln(e.stderr, "openaimd run: --no-ip needs --radio (to run with no network at all, use --offline)")
+		return errUsage
+	case *noIP && (*public || len(listen) > 0 || *natPortMap):
+		fmt.Fprintln(e.stderr, "openaimd run: --no-ip takes no IP flags (--public, --listen, --upnp)")
+		return errUsage
+	case *noIP:
+		// network.json describes the IP network: not read.
+		network = &daemon.NetworkOptions{NoIP: true, Radio: radioOpts}
 	case !*offline:
 		for _, l := range listen {
 			if _, err := ma.NewMultiaddr(l); err != nil {

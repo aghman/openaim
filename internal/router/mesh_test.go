@@ -650,3 +650,42 @@ func TestMeshUnchangedAckWaits(t *testing.T) {
 		t.Fatalf("%d broadcasts after a repeated ACK", n)
 	}
 }
+
+// A router with no IP transport (a radio-only daemon) never takes an IP
+// route, whatever the reachability says: messages go by the mesh, an
+// IP-layout one waits as IP-only, and an ACK for an IP arrival has no
+// route. One with neither a Transport nor a Mesh is refused.
+func TestNoIPTransport(t *testing.T) {
+	h := newMeshHarness(t, func(c *Config) { c.Transport = nil })
+	h.reach.set(h.buddy, Route{Peer: h.peer, Live: true})
+	h.reach.setMesh(h.buddy, heard(7, 0))
+	m := h.enqueue(10)
+	ipOnly := h.enqueueIP(1000)
+	h.settle()
+	if d := h.mesh.data(); len(d) != 1 || !d[0].dm {
+		t.Fatalf("mesh sends %+v", d)
+	}
+	if o := h.outgoing(m.ID); o.State != store.Acked || o.SentRoute != RouteMesh {
+		t.Fatalf("mesh-layout message: %s via %q", o.State, o.SentRoute)
+	}
+	if o := h.outgoing(ipOnly.ID); o.State != store.Queued || o.Attempts != 0 {
+		t.Fatalf("IP-layout message: %s, %d attempts", o.State, o.Attempts)
+	}
+	if e := lastEvent(t, h, ipOnly.ID); e.Waiting != WaitIPOnly {
+		t.Fatalf("IP-layout message's last event %+v", e)
+	}
+	b := newBuddySide(t, h)
+	msg := b.seal(frame.IM, frame.FlagAckRequested, []byte("hi"))
+	b.deliverVia(ViaIP, msg.Frames...)
+	h.advance(time.Minute, time.Second)
+	if n := len(h.tr.all()); n != 0 {
+		t.Fatalf("%d sends on the IP transport", n)
+	}
+	if st := h.r.Stats(); st.AckNoRoute != 1 {
+		t.Fatalf("ACKs without a route: %d", st.AckNoRoute)
+	}
+
+	if _, err := New(Config{Store: h.st, Reach: h.reach, Seal: fakeSeal}); err == nil {
+		t.Fatal("a router with no Transport and no Mesh")
+	}
+}

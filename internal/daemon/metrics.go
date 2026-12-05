@@ -277,10 +277,10 @@ func (m *netMetrics) Trace(e *holepunch.Event) {
 
 // routeLabel is how buddy id is reached now: over a relay circuit or
 // directly, by the session with the route's peer if one is up, else by the
-// route's addresses; "none" without a route.
+// route's addresses; "none" without a route (always, radio-only).
 func (s *netState) routeLabel(id int64) string {
 	r, ok := s.rch.IPRoute(id, s.n.now())
-	if !ok {
+	if !ok || !s.ip() {
 		return "none"
 	}
 	if ps, ok := s.sess.Peer(r.Peer); ok && ps.Up {
@@ -301,38 +301,12 @@ func (s *netState) routeLabel(id int64) string {
 }
 
 // registerNetMetrics adds the gauges and the counters the network's
-// packages keep themselves, read at snapshot time.
+// packages keep themselves, read at snapshot time: the router's and
+// presence's, and the IP transport's unless radio-only.
 func (s *netState) registerNetMetrics(r *metrics.Registry) {
-	ss := func(name, help string, get func(st ip.SessionStats) uint64) {
-		r.CounterFunc(name, help, func() uint64 { return get(s.sess.Stats()) })
+	if s.ip() {
+		s.registerIPMetrics(r)
 	}
-	ss("openaim_ip_frames_in_total", "Frames received on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.InFrames })
-	ss("openaim_ip_bytes_in_total", "Frame bytes received on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.InBytes })
-	ss("openaim_ip_frames_out_total", "Frames sent on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.OutFrames })
-	ss("openaim_ip_bytes_out_total", "Frame bytes sent on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.OutBytes })
-	ss("openaim_ip_bad_frames_total", "Oversize or empty frames; each reset its stream.", func(st ip.SessionStats) uint64 { return st.BadFrames })
-	ss("openaim_ip_streams_evicted_total", "Inbound streams reset by the per-peer or the global inbound stream limit.",
-		func(st ip.SessionStats) uint64 { return st.StreamsEvicted })
-	ss("openaim_ip_global_evictions_total", "Inbound streams reset by the global inbound stream limit (part of streams_evicted).",
-		func(st ip.SessionStats) uint64 { return st.GlobalEvictions })
-	ss("openaim_ip_rate_limited_total", "Frames after which a peer's stream was throttled.",
-		func(st ip.SessionStats) uint64 { return st.RateLimited })
-	ss("openaim_ip_idle_closes_total", "Streams closed for idleness.", func(st ip.SessionStats) uint64 { return st.IdleCloses })
-	ss("openaim_ip_queue_drops_total", "Inbound frames dropped because the queue was full or their peer held its whole share of it.",
-		func(st ip.SessionStats) uint64 { return st.QueueDrops })
-	ss("openaim_ip_share_drops_total", "Inbound frames dropped because their peer held its whole share of the queue (part of queue_drops).",
-		func(st ip.SessionStats) uint64 { return st.ShareDrops })
-	ss("openaim_ip_event_drops_total", "Session events dropped because the daemon fell behind.",
-		func(st ip.SessionStats) uint64 { return st.EventDrops })
-	ss("openaim_ip_migrations_total", "Relayed streams replaced by direct ones.", func(st ip.SessionStats) uint64 { return st.Migrations })
-	ss("openaim_ip_disconnects_total", "Connections closed under a session.", func(st ip.SessionStats) uint64 { return st.Disconnects })
-	ss("openaim_ip_sends_total", "Session sends.", func(st ip.SessionStats) uint64 { return st.Sends })
-	ss("openaim_ip_send_failures_total", "Session sends that failed.", func(st ip.SessionStats) uint64 { return st.SendFailures })
-	ss("openaim_ip_write_errors_total", "Failed stream writes (retried).", func(st ip.SessionStats) uint64 { return st.WriteErrors })
-	ss("openaim_ip_streams_opened_total", "Outbound streams opened.", func(st ip.SessionStats) uint64 { return st.StreamsOpened })
-	ss("openaim_ip_stream_open_failures_total", "Outbound stream opens that failed.",
-		func(st ip.SessionStats) uint64 { return st.OpenFailures })
-
 	rs := func(name, help string, get func(st router.Stats) uint64) {
 		r.CounterFunc(name, help, func() uint64 { return get(s.rt.Stats()) })
 	}
@@ -367,6 +341,50 @@ func (s *netState) registerNetMetrics(r *metrics.Registry) {
 		func(st presence.Stats) uint64 { return st.EventsDropped })
 	ps("openaim_presence_heartbeats_total", "Presence heartbeats sent.", func(st presence.Stats) uint64 { return st.Heartbeats })
 	ps("openaim_presence_broadcasts_total", "Presence changes broadcast to buddies.", func(st presence.Stats) uint64 { return st.Broadcasts })
+
+	r.GaugeFunc("openaim_buddies_online", "Buddies shown online or away.", func() float64 {
+		n := 0
+		for _, b := range s.pres.Buddies() {
+			if b.State != presence.Offline {
+				n++
+			}
+		}
+		return float64(n)
+	})
+}
+
+// registerIPMetrics adds the IP transport's: sessions, the network key,
+// the DHT and relay reservations.
+func (s *netState) registerIPMetrics(r *metrics.Registry) {
+	ss := func(name, help string, get func(st ip.SessionStats) uint64) {
+		r.CounterFunc(name, help, func() uint64 { return get(s.sess.Stats()) })
+	}
+	ss("openaim_ip_frames_in_total", "Frames received on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.InFrames })
+	ss("openaim_ip_bytes_in_total", "Frame bytes received on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.InBytes })
+	ss("openaim_ip_frames_out_total", "Frames sent on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.OutFrames })
+	ss("openaim_ip_bytes_out_total", "Frame bytes sent on /openaim/msg/1.", func(st ip.SessionStats) uint64 { return st.OutBytes })
+	ss("openaim_ip_bad_frames_total", "Oversize or empty frames; each reset its stream.", func(st ip.SessionStats) uint64 { return st.BadFrames })
+	ss("openaim_ip_streams_evicted_total", "Inbound streams reset by the per-peer or the global inbound stream limit.",
+		func(st ip.SessionStats) uint64 { return st.StreamsEvicted })
+	ss("openaim_ip_global_evictions_total", "Inbound streams reset by the global inbound stream limit (part of streams_evicted).",
+		func(st ip.SessionStats) uint64 { return st.GlobalEvictions })
+	ss("openaim_ip_rate_limited_total", "Frames after which a peer's stream was throttled.",
+		func(st ip.SessionStats) uint64 { return st.RateLimited })
+	ss("openaim_ip_idle_closes_total", "Streams closed for idleness.", func(st ip.SessionStats) uint64 { return st.IdleCloses })
+	ss("openaim_ip_queue_drops_total", "Inbound frames dropped because the queue was full or their peer held its whole share of it.",
+		func(st ip.SessionStats) uint64 { return st.QueueDrops })
+	ss("openaim_ip_share_drops_total", "Inbound frames dropped because their peer held its whole share of the queue (part of queue_drops).",
+		func(st ip.SessionStats) uint64 { return st.ShareDrops })
+	ss("openaim_ip_event_drops_total", "Session events dropped because the daemon fell behind.",
+		func(st ip.SessionStats) uint64 { return st.EventDrops })
+	ss("openaim_ip_migrations_total", "Relayed streams replaced by direct ones.", func(st ip.SessionStats) uint64 { return st.Migrations })
+	ss("openaim_ip_disconnects_total", "Connections closed under a session.", func(st ip.SessionStats) uint64 { return st.Disconnects })
+	ss("openaim_ip_sends_total", "Session sends.", func(st ip.SessionStats) uint64 { return st.Sends })
+	ss("openaim_ip_send_failures_total", "Session sends that failed.", func(st ip.SessionStats) uint64 { return st.SendFailures })
+	ss("openaim_ip_write_errors_total", "Failed stream writes (retried).", func(st ip.SessionStats) uint64 { return st.WriteErrors })
+	ss("openaim_ip_streams_opened_total", "Outbound streams opened.", func(st ip.SessionStats) uint64 { return st.StreamsOpened })
+	ss("openaim_ip_stream_open_failures_total", "Outbound stream opens that failed.",
+		func(st ip.SessionStats) uint64 { return st.OpenFailures })
 
 	r.GaugeFunc("openaim_ip_generation", "Generation of the current network key (1 at start, +1 per rotation).",
 		func() float64 { return float64(s.node.Generation()) })
@@ -405,15 +423,6 @@ func (s *netState) registerNetMetrics(r *metrics.Registry) {
 			}
 			return float64(n)
 		})
-	r.GaugeFunc("openaim_buddies_online", "Buddies shown online or away.", func() float64 {
-		n := 0
-		for _, b := range s.pres.Buddies() {
-			if b.State != presence.Offline {
-				n++
-			}
-		}
-		return float64(n)
-	})
 }
 
 // countingDHT counts the rendezvous puts and gets that go to the DHT.

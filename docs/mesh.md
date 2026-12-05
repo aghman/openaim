@@ -10,8 +10,16 @@ described here).
     openaimd run --radio /dev/ttyUSB0          # serial (COM3 on Windows)
     openaimd run --radio tcp:meshtastic.local  # a radio on the network (port 4403 unless given)
 
-The radio runs beside the IP network: `--radio` with `--offline` is a usage error. There is no config-file setting
-yet; `openaimd run` reads only `network.json`, which describes the IP network.
+By default the radio runs beside the IP network. With `--no-ip` it runs alone ([Radio only](#radio-only---no-ip)).
+`--offline` means no network at all, IP or radio, so `--radio` (and `--no-ip`) with `--offline` is a usage error.
+There is no config-file setting yet; `openaimd run` reads only `network.json`, which describes the IP network.
+
+| `openaimd run` | IP network | Radio |
+|----------------|------------|-------|
+| (no flags) | yes | no |
+| `--radio SPEC` | yes | yes |
+| `--radio SPEC --no-ip` | no | yes |
+| `--offline` | no | no (messages stay queued) |
 
 The daemon keeps the radio connected for its whole life. When the link drops or the radio reboots it reconnects
 with exponential backoff (1 s, doubling to 1 min; back to 1 s after a connection that lasted a minute). Each
@@ -133,7 +141,37 @@ IP retry. Spoofing a buddy's node number on the air can wake their queue at most
 `HeardWindow`, and frames still go only to the node from their authenticated hint. When the radio connects,
 `RadioChanged` flushes everyone with the NodeDB it starts with. `TestRadioHeardNodeWakesRouter` covers it.
 
+## Radio only (`--no-ip`)
+
+    openaimd run --radio /dev/ttyUSB0 --no-ip
+
+For a mesh-only user with no internet. `--no-ip` needs `--radio`, and takes none of the IP flags (`--public`,
+`--listen`, `--upnp`); `network.json` isn't read. In the daemon it is `NetworkOptions.NoIP`: no libp2p host, no DHT,
+no rendezvous publishing or lookups, no relay. Everything else is the code that runs beside IP (`startCore` in
+internal/daemon/network.go, shared by both modes):
+
+- **The router** has no IP transport (`router.Config.Transport` nil): IP routes are never taken, and the reach table
+  is fed mesh hints only. Mesh-layout messages go by DM or broadcast as above; an IP-only message waits, with
+  `waiting: "ip-only"`, as it does whenever the mesh is the only route. ACKs go only by mesh (design §8.8).
+- **Presence** is driven by mesh inputs alone: beacons (`ReceivedLive`), buddies' messages heard over the radio
+  (`HeardLive`) and PRESENCE bodies that arrive by mesh. With no sessions there is no door-close grace and no
+  heartbeat to send; a buddy goes offline `MeshTimeout` (75 min) after they were last heard live, or at once on their
+  OFFLINE beacon. Our own state goes out in our beacons, and an OFFLINE one at sign-off.
+- **What we send about ourselves.** Our REACH (in buddy requests and accepts) carries our radio's node and no IP hint;
+  until the radio first connects we have no REACH at all (one would say "no radio"). Beacons and PRESENCE carry the
+  node as with IP. A buddy with IP keeps the IP hint they had for us; a send there fails, IP backs off, and their
+  message goes by mesh ([Falling over](#falling-over-between-ip-and-the-mesh)).
+- **Status.** `openaim status` shows `Network  IP off, radio only` and the radio line; the API's `Status.network` is
+  unset and `Status.radio` set. Lookups (`openaim lookup`) and rotations fail with `OFFLINE`. The router's and
+  presence's metrics are there; the IP transport's (`openaim_ip_*` gauges and session counters, DHT, reservations)
+  aren't registered.
+- **Buddy requests** need IP for now: a request made radio-only stays queued and is resent as usual
+  (`RedeliverRequests`). Buddies already on the list chat and see each other's presence over the mesh.
+
+The daemon starts and stops cleanly with the radio not there yet: it retries the connection with backoff as above,
+and messages wait until the radio is up. `TestRadioOnly`, `TestRadioOnlyNoRadioYet` and `TestRadioOnlyRadioGone`
+(internal/daemon/net_radioonly_test.go) cover it.
+
 ## Not yet
 
 - A config-file setting for the radio.
-- Mesh without the IP network: the radio needs `NetworkOptions` (the router and presence tracker live there).

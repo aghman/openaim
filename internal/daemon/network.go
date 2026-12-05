@@ -43,6 +43,14 @@ import (
 //
 // One inbound path: every frame from a session, DATA or FIRST_CONTACT,
 // goes through handleFrame, the code behind HandleFrameFrom.
+//
+// Radio-only (NetworkOptions.NoIP): the IP part (node, DHT, sessions,
+// relay, publisher, lookups) isn't started, and the router has no IP
+// transport. The rest is the same code: the reach table (fed mesh hints
+// only), the radio, the router, the presence tracker (fed by beacons and
+// mesh traffic: with no sessions there is no door-close grace, and a buddy
+// goes offline at its MeshTimeout or on an OFFLINE beacon) and the shared
+// loops. Methods that need IP check s.ip().
 
 // Network defaults.
 const (
@@ -135,6 +143,11 @@ type NetworkOptions struct {
 	// Radio, if set, keeps a Meshtastic radio connected and routes over the
 	// mesh too (net_radio.go, docs/mesh.md).
 	Radio *RadioOptions
+	// NoIP runs radio-only (openaimd run --no-ip, docs/mesh.md): no libp2p
+	// host, DHT, rendezvous or relay, and Radio, which is then required, is
+	// the only transport. The router, the presence tracker and the radio run
+	// as with IP; every IP option above is ignored.
+	NoIP bool
 }
 
 func (o *NetworkOptions) defaults() {
@@ -158,10 +171,11 @@ var errNoRoute = errors.New("daemon: no IP route to the buddy")
 
 // netState is the running network. Its methods are safe for concurrent use.
 type netState struct {
-	n    *Node
-	o    NetworkOptions
+	n   *Node
+	o   NetworkOptions
+	log *slog.Logger
+	// The IP transport: all nil when radio-only (!s.ip()).
 	cfg  ip.NetworkConfig
-	log  *slog.Logger
 	node *ip.Node
 	dht  *ip.DHT
 	sess *ip.Sessions
@@ -219,14 +233,27 @@ type netState struct {
 	onSessionEvent atomic.Pointer[func(ip.SessionEvent)]
 }
 
+// ip reports whether the IP transport runs (not radio-only).
+func (s *netState) ip() bool { return !s.o.NoIP }
+
 // hurry puts our rendezvous records for buddy k out without the
 // publisher's spread (rendezvous.Publisher.Hurry): they are about to look
 // us up, or we them.
 func (s *netState) hurry(k identity.PublicKey) {
+	if !s.ip() {
+		return
+	}
 	if h := s.onHurry.Load(); h != nil {
 		(*h)(k)
 	}
 	s.pub.Hurry(k)
+}
+
+// setPair publishes rendezvous records for the buddy p is the pair with.
+func (s *netState) setPair(p *identity.Pair) {
+	if s.ip() {
+		s.pub.SetPair(p)
+	}
 }
 
 type lookupState struct {
@@ -237,10 +264,14 @@ type lookupState struct {
 	running bool
 }
 
-// startNetwork brings the transports up. On error everything started is
-// stopped again.
+// startNetwork brings the transports up: the IP transport unless
+// radio-only (startIP), then what both modes share (startCore), then the
+// loops. On error everything started is stopped again.
 func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	o.defaults()
+	if o.NoIP && o.Radio == nil {
+		return errors.New("daemon: radio-only (NoIP) needs a radio")
+	}
 	s := &netState{
 		n: n, o: o, log: n.log.With("part", "net"),
 		sem: make(chan struct{}, maxBackground), rtEvents: make(chan router.Event, 256), kick: make(chan struct{}, 1),
@@ -256,7 +287,71 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 			s.close()
 		}
 	}()
+	if s.ip() {
+		if err := s.startIP(ctx); err != nil {
+			return err
+		}
+	}
+	if err := s.startCore(ctx); err != nil {
+		return err
+	}
+	n.net = s
 
+	if s.ip() {
+		unsubRot := s.node.Subscribe(func(c ip.HostChange) {
+			s.met.rotations.Inc()
+			s.log.Info("network key rotated", "peer_id", c.ID, "generation", c.Generation, "reason", c.Reason)
+			s.goBackground(s.announceAll)
+		})
+		// Our addresses changed without a rotation (a relay reservation made
+		// late, a public address learned): buddies with a route get a REACH
+		// naming them, as after a rotation. The publisher follows the same
+		// notifications for rendezvous records.
+		unsubAddrs := s.node.SubscribeAddrs(func(c ip.AddrChange) {
+			s.log.Debug("our addresses changed", "peer_id", c.ID, "generation", c.Generation, "addrs", len(c.Addrs))
+			s.announceSoon()
+		})
+		s.unsubHost = func() { unsubRot(); unsubAddrs() }
+		s.wg.Add(3)
+		go s.inboundLoop()
+		go s.sessionEventLoop()
+		go s.lookupLoop()
+	}
+	s.wg.Add(4)
+	go s.routeLoop()
+	go s.routerEventLoop()
+	go s.presenceEventLoop()
+	go s.maintenanceLoop()
+	if s.radio != nil {
+		// Beacons carry our radio's node, and teach us buddies' (the sink
+		// is attached while the radio is connected: radioState.up).
+		n.setBeaconMeshNode(s.radio.myNode)
+		n.setBeaconMeshHint(s.beaconMeshHint)
+		s.wg.Add(1)
+		go s.radio.run(s.ctx)
+	}
+	if !s.ip() {
+		s.log.Info("network up, radio only (no IP)", "radio", o.Radio.Spec)
+		return nil
+	}
+	s.goBackground(s.announceAll)
+	s.log.Info("network up", "peer_id", s.node.ID(), "public", o.Public,
+		"bootstrap", len(s.cfg.Bootstrap), "relays", len(s.cfg.Relays), "dht_mode", s.dhtMode(), "radio", o.Radio != nil)
+	return nil
+}
+
+// dhtMode is the DHT's mode: a server when Public.
+func (s *netState) dhtMode() ip.DHTMode {
+	if s.o.Public {
+		return ip.DHTServer
+	}
+	return s.o.DHTMode
+}
+
+// startIP starts the IP transport: the rotating node (with the relay
+// service when Public), the DHT, the sessions and the rendezvous publisher.
+func (s *netState) startIP(ctx context.Context) (err error) {
+	n, o := s.n, s.o
 	if o.Config != nil {
 		s.cfg = *o.Config
 	} else if s.cfg, err = ip.LoadNetworkConfig(n.paths.Network); err != nil {
@@ -272,9 +367,7 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 			s.log.Warn("network key rotation failed", "err", err)
 		},
 	}
-	dhtMode := o.DHTMode
 	if o.Public {
-		dhtMode = ip.DHTServer
 		if no.FixedKey = o.FixedKey; no.FixedKey == nil {
 			if no.FixedKey, err = ip.LoadOrCreateKey(n.paths.NetKey); err != nil {
 				return fmt.Errorf("daemon: network key: %w", err)
@@ -296,14 +389,14 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 		}
 		s.log.Info("relay service started", "limit", ip.DescribeLimit(limit))
 	}
-	if s.dht, err = ip.NewDHT(ctx, s.node, ip.DHTOptions{Mode: dhtMode, Bootstrap: s.cfg.Bootstrap,
+	if s.dht, err = ip.NewDHT(ctx, s.node, ip.DHTOptions{Mode: s.dhtMode(), Bootstrap: s.cfg.Bootstrap,
 		BootstrapTimeout: o.DHTBootstrapTimeout}); err != nil {
 		return err
 	}
 	if s.sess, err = ip.NewSessions(s.node, o.Sessions); err != nil {
 		return err
 	}
-	if s.pub, err = rendezvous.NewPublisher(rendezvous.PublisherOptions{
+	s.pub, err = rendezvous.NewPublisher(rendezvous.PublisherOptions{
 		Store: countingDHT{putter: s.dht, m: s.met}, Node: s.node, Refresh: o.PublishRefresh, Retry: o.PublishRetry, PutInterval: o.PublishPutInterval,
 		Seqs: seqStore{n.store},
 		OnPublish: func(e rendezvous.PublishEvent) {
@@ -317,14 +410,23 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 				s.log.Warn("rendezvous seq not saved", "buddy", e.Buddy.KeyID(), "day", e.Day, "err", e.SeqErr)
 			}
 		},
-	}); err != nil {
-		return err
-	}
+	})
+	return err
+}
+
+// startCore starts what IP and radio-only share: the reach table, the
+// radio, the router (over the sessions, if any, and the radio) and the
+// presence tracker, loads the buddy list into them, and starts the router.
+func (s *netState) startCore(ctx context.Context) (err error) {
+	n, o := s.n, s.o
 	s.rch = router.NewReachTable()
 	rc := router.Config{
-		Store: n.store, Transport: router.SessionsTransport(s.sess), Reach: s.rch, Seal: s.sealAck,
+		Store: n.store, Reach: s.rch, Seal: s.sealAck,
 		OnEvent: s.onRouterEvent, Log: s.log.With("part", "router"),
 		AckTimeout: o.AckTimeout, MaxRetryDelay: o.MaxRetryDelay, AckDelay: o.AckDelay,
+	}
+	if s.ip() {
+		rc.Transport = router.SessionsTransport(s.sess)
 	}
 	if o.Radio != nil {
 		if s.radio, err = newRadioState(s, *o.Radio); err != nil {
@@ -373,7 +475,7 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 			continue
 		}
 		if p, err := n.pair(b.Key); err == nil {
-			s.pub.SetPair(p)
+			s.setPair(p)
 		}
 		if r := n.peerReach(ctx, b.ID); r != nil {
 			s.updateReach(b.ID, b.Key, r)
@@ -389,41 +491,6 @@ func (n *Node) startNetwork(ctx context.Context, o NetworkOptions) (err error) {
 	if s.radio != nil {
 		s.radio.registerMetrics(n.met.reg)
 	}
-	n.net = s
-
-	unsubRot := s.node.Subscribe(func(c ip.HostChange) {
-		s.met.rotations.Inc()
-		s.log.Info("network key rotated", "peer_id", c.ID, "generation", c.Generation, "reason", c.Reason)
-		s.goBackground(s.announceAll)
-	})
-	// Our addresses changed without a rotation (a relay reservation made
-	// late, a public address learned): buddies with a route get a REACH
-	// naming them, as after a rotation. The publisher follows the same
-	// notifications for rendezvous records.
-	unsubAddrs := s.node.SubscribeAddrs(func(c ip.AddrChange) {
-		s.log.Debug("our addresses changed", "peer_id", c.ID, "generation", c.Generation, "addrs", len(c.Addrs))
-		s.announceSoon()
-	})
-	s.unsubHost = func() { unsubRot(); unsubAddrs() }
-	s.wg.Add(7)
-	go s.inboundLoop()
-	go s.routeLoop()
-	go s.sessionEventLoop()
-	go s.routerEventLoop()
-	go s.presenceEventLoop()
-	go s.lookupLoop()
-	go s.maintenanceLoop()
-	if s.radio != nil {
-		// Beacons carry our radio's node, and teach us buddies' (the sink
-		// is attached while the radio is connected: radioState.up).
-		n.setBeaconMeshNode(s.radio.myNode)
-		n.setBeaconMeshHint(s.beaconMeshHint)
-		s.wg.Add(1)
-		go s.radio.run(s.ctx)
-	}
-	s.goBackground(s.announceAll)
-	s.log.Info("network up", "peer_id", s.node.ID(), "public", o.Public,
-		"bootstrap", len(s.cfg.Bootstrap), "relays", len(s.cfg.Relays), "dht_mode", dhtMode, "radio", o.Radio != nil)
 	return nil
 }
 
@@ -588,6 +655,9 @@ func (s *netState) sendOneOff(ctx context.Context, id int64, k identity.PublicKe
 // sendOneOffTo is sendOneOff to a given peer instead of the route (nil:
 // the route).
 func (s *netState) sendOneOffTo(ctx context.Context, id int64, k identity.PublicKey, m proto.Message, to *lpeer.AddrInfo) error {
+	if !s.ip() {
+		return errNoRoute
+	}
 	ct, b, err := body.Marshal(m)
 	if err != nil {
 		return err
@@ -626,17 +696,27 @@ func (s *netState) sendLater(id int64, k identity.PublicKey, m proto.Message) {
 // reachBody is our REACH now: the current peer ID and its addresses, relay
 // circuits first, and our radio's node number (design §7.1), if we have a
 // radio. A REACH without one tells buddies we have none.
+//
+// Radio-only, it has no IP hint, and until the radio first connects there
+// is none: it would say we have no radio, and no IP either.
 func (s *netState) reachBody() *pb.Reach {
-	c := s.node.Current()
+	node := s.radio.myNode()
+	if !s.ip() && node == 0 {
+		return nil
+	}
 	now := s.n.now()
 	ts := frame.Timestamp(now)
-	r := &pb.Reach{Seq: s.nextSeq(), IssuedAt: ts, ExpiresAt: frame.Timestamp(now.Add(OurReachTTL)),
-		Ip: []*pb.IPHint{{PeerId: []byte(c.ID)}}}
-	if node := s.radio.myNode(); node != 0 {
+	r := &pb.Reach{Seq: s.nextSeq(), IssuedAt: ts, ExpiresAt: frame.Timestamp(now.Add(OurReachTTL))}
+	if node != 0 {
 		r.Mesh = &pb.MeshHint{NodeNum: node}
 	}
-	for _, a := range pickAddrs(c.ID, s.node.Addrs()) {
-		r.Ip[0].Addrs = append(r.Ip[0].Addrs, a.Bytes())
+	if s.ip() {
+		c := s.node.Current()
+		h := &pb.IPHint{PeerId: []byte(c.ID)}
+		for _, a := range pickAddrs(c.ID, s.node.Addrs()) {
+			h.Addrs = append(h.Addrs, a.Bytes())
+		}
+		r.Ip = []*pb.IPHint{h}
 	}
 	if err := body.Validate(r); err != nil {
 		s.log.Warn("our REACH is invalid", "err", err)
@@ -689,8 +769,11 @@ func isCircuitAddr(a ma.Multiaddr) bool {
 }
 
 // contactHint is our relay circuit address (…/p2p-circuit/p2p/<us>) on the
-// first relay holding a reservation, or "".
+// first relay holding a reservation, or "" (always, radio-only).
 func (s *netState) contactHint() string {
+	if !s.ip() {
+		return ""
+	}
 	for _, a := range s.node.Addrs() {
 		if isCircuitAddr(a) {
 			return a.String()
@@ -760,11 +843,15 @@ func (s *netState) announceSoon() {
 
 // updateReach feeds a buddy's authenticated REACH to the reach table: its
 // IP hint, and its mesh hint (a REACH without one says the buddy has no
-// radio).
+// radio). Radio-only, the IP hint is left out: there is nothing to take it
+// with, and the reach table holds no IP routes.
 func (s *netState) updateReach(id int64, k identity.PublicKey, r *pb.Reach) {
 	if err := s.rch.UpdateMesh(id, router.FromReach, router.MeshHintFromReach(r), s.n.now()); err != nil &&
 		!errors.Is(err, router.ErrStaleHint) {
 		s.log.Debug("ignoring REACH's mesh hint", "buddy", k.KeyID(), "err", err)
+	}
+	if !s.ip() {
+		return
 	}
 	h, ok := router.HintFromReach(r)
 	if !ok {
@@ -790,13 +877,16 @@ func (s *netState) Deliver(_ context.Context, to DeliveryTarget, frames [][]byte
 	var ai lpeer.AddrInfo
 	switch to.Kind {
 	case TargetFirstContact:
+		if !s.ip() {
+			return errFirstContactNoIP
+		}
 		var err error
 		if ai, err = firstContactAddr(to); err != nil {
 			return err
 		}
 		// Publish for the buddy we asked, so they find us once they accept.
 		if p, err := s.n.pair(to.Key); err == nil {
-			s.pub.SetPair(p)
+			s.setPair(p)
 		}
 	case TargetBuddy:
 		id, err := s.idOf(s.ctx, to.Key)
@@ -826,6 +916,10 @@ func (s *netState) Deliver(_ context.Context, to DeliveryTarget, frames [][]byte
 	}
 	return nil
 }
+
+// errFirstContactNoIP: radio-only, a buddy request can't go yet; it stays
+// queued and is resent (RedeliverRequests).
+var errFirstContactNoIP = errors.New("daemon: buddy requests need IP for now (running radio-only); it stays queued")
 
 // firstContactAddr is where a first contact goes.
 func firstContactAddr(to DeliveryTarget) (lpeer.AddrInfo, error) {
@@ -980,10 +1074,10 @@ type RelayStatus struct {
 }
 
 // Network reports the IP transport's state, or nil when the daemon runs
-// without one.
+// without one (offline, or radio-only: Radio reports the radio).
 func (n *Node) Network() *NetworkStatus {
 	s := n.net
-	if s == nil {
+	if s == nil || !s.ip() {
 		return nil
 	}
 	c := s.node.Current()
@@ -1102,6 +1196,9 @@ func (n *Node) Rotate(ctx context.Context) error {
 	if n.net == nil {
 		return ErrOffline
 	}
+	if !n.net.ip() {
+		return ErrNoIP
+	}
 	err := n.net.node.Rotate(ctx)
 	if err != nil && !errors.Is(err, ip.ErrFixedKey) {
 		n.net.met.rotationErrs.Inc()
@@ -1111,3 +1208,7 @@ func (n *Node) Rotate(ctx context.Context) error {
 
 // ErrOffline: the daemon runs without a network.
 var ErrOffline = errors.New("daemon: no network (running offline)")
+
+// ErrNoIP: the daemon runs radio-only, without the IP transport. It is an
+// ErrOffline, as far as IP is concerned.
+var ErrNoIP = fmt.Errorf("%w: radio only, no IP transport", ErrOffline)

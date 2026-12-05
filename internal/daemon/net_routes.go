@@ -16,8 +16,11 @@ import (
 // routeLoop, which publishes only buddies whose route actually changed: a
 // burst of session events for one peer is at most one event per buddy.
 
-// buddyRoute is buddy id's route now.
+// buddyRoute is buddy id's route now: RouteNone, always, radio-only.
 func (s *netState) buddyRoute(id int64) Route {
+	if !s.ip() {
+		return RouteNone
+	}
 	r, ok := s.rch.IPRoute(id, s.n.now())
 	if !ok {
 		return RouteNone

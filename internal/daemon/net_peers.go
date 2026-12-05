@@ -71,10 +71,11 @@ func (n *Node) handleFrameVia(ctx context.Context, transport string, from lpeer.
 		}
 		return res, nil
 	}
+	live := false // proof of life: fresh, over the mesh
 	if s != nil && via != router.ViaIP {
-		s.meshHeardLive(k, res.Message.Inner)
+		live = s.meshHeardLive(k, res.Message.Inner)
 	}
-	handled, err := n.receiveMessage(ctx, k, id, res.Message)
+	handled, err := n.receiveMessage(ctx, k, id, res.Message, live)
 	if s != nil && handled {
 		// After the message is stored: an ACK means "kept", and the router
 		// applies ACK bodies itself.
@@ -86,8 +87,9 @@ func (n *Node) handleFrameVia(ctx context.Context, transport string, from lpeer.
 // receiveMessage handles a delivered DATA message from buddy k (store ID
 // id when the network runs). It reports whether the message was dealt with
 // for good, so it may be acked: false means a local failure (the store),
-// and the sender's retry gets another chance.
-func (n *Node) receiveMessage(ctx context.Context, k identity.PublicKey, id int64, m *frame.Message) (bool, error) {
+// and the sender's retry gets another chance. live says the message is
+// proof the buddy is there now (meshHeardLive).
+func (n *Node) receiveMessage(ctx context.Context, k identity.PublicKey, id int64, m *frame.Message, live bool) (bool, error) {
 	switch m.Inner.Type {
 	case frame.IM:
 		return n.receiveIM(ctx, k, m)
@@ -107,7 +109,7 @@ func (n *Node) receiveMessage(ctx context.Context, k identity.PublicKey, id int6
 		return true, ErrRequestInData
 	}
 	if s := n.net; s != nil {
-		return s.receiveControl(ctx, k, id, m)
+		return s.receiveControl(ctx, k, id, m, live)
 	}
 	n.log.Debug("dropping unhandled content type", "buddy", k.KeyID(), "type", m.Inner.Type)
 	return true, nil
@@ -138,8 +140,10 @@ func (n *Node) receiveIM(ctx context.Context, k identity.PublicKey, m *frame.Mes
 
 // receiveControl handles the content types that only matter with a
 // network: presence, away messages, profile requests and REACH. ACKs are
-// applied by the router (Received).
-func (s *netState) receiveControl(_ context.Context, k identity.PublicKey, id int64, m *frame.Message) (bool, error) {
+// applied by the router (Received). A PRESENCE in a live message (fresh,
+// over the mesh) is applied as a beacon's is (ReceivedLive): radio-only,
+// with no sessions, it would otherwise start a door-close grace.
+func (s *netState) receiveControl(_ context.Context, k identity.PublicKey, id int64, m *frame.Message, live bool) (bool, error) {
 	ct := m.Inner.Type
 	switch ct {
 	case frame.Ack:
@@ -161,7 +165,11 @@ func (s *netState) receiveControl(_ context.Context, k identity.PublicKey, id in
 			!errors.Is(merr, router.ErrStaleHint) {
 			s.log.Debug("ignoring PRESENCE's mesh hint", "buddy", k.KeyID(), "err", merr)
 		}
-		err = s.pres.Received(k, presence.StampOf(m.Inner), v)
+		if live {
+			err = s.pres.ReceivedLive(k, presence.StampOf(m.Inner), v)
+		} else {
+			err = s.pres.Received(k, presence.StampOf(m.Inner), v)
+		}
 	case *pb.AwayMsg:
 		err = s.pres.ReceivedAwayMsg(k, v)
 	case *pb.ProfileReq:
@@ -215,7 +223,7 @@ func (s *netState) heard(id int64, k identity.PublicKey, p lpeer.ID) {
 // their peers (here or in forget) or moves to another buddy, and the kept
 // one is never trimmed (openaim-nxb.71).
 func (s *netState) attribute(id int64, k identity.PublicKey, p lpeer.ID, live bool) {
-	if p == "" {
+	if p == "" || !s.ip() {
 		return
 	}
 	_, accepted := s.pres.Buddy(k)
@@ -503,7 +511,7 @@ func (s *netState) accepted(b store.Buddy, r *pb.Reach) {
 		s.updateReach(b.ID, b.Key, r)
 	}
 	if p, err := s.n.pair(b.Key); err == nil {
-		s.pub.SetPair(p)
+		s.setPair(p)
 	}
 	if err := s.pres.AddBuddy(b.Key); err != nil && !errors.Is(err, presence.ErrClosed) {
 		s.log.Warn("tracking presence", "buddy", b.Key.KeyID(), "err", err)
@@ -533,7 +541,9 @@ func (s *netState) accepted(b store.Buddy, r *pb.Reach) {
 func (s *netState) forget(b store.Buddy) {
 	s.rt.Forget(b.ID)
 	s.rch.Forget(b.ID)
-	s.pub.RemovePair(b.Key)
+	if s.ip() {
+		s.pub.RemovePair(b.Key)
+	}
 	if err := s.pres.RemoveBuddy(b.Key); err != nil && !errors.Is(err, presence.ErrClosed) {
 		s.log.Warn("untracking presence", "buddy", b.Key.KeyID(), "err", err)
 	}

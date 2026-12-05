@@ -315,6 +315,15 @@ func TestRunNetworkFlags(t *testing.T) {
 		!strings.Contains(r.stderr, "--radio") {
 		t.Fatalf("--offline --radio: %+v", r)
 	}
+	// Radio-only needs the radio, and no IP flags, nor --offline.
+	for _, bad := range [][]string{{"--no-ip"}, {"--no-ip", "--radio", "/dev/ttyUSB0", "--public"},
+		{"--no-ip", "--radio", "/dev/ttyUSB0", "--listen", "/ip4/127.0.0.1/tcp/0"},
+		{"--no-ip", "--radio", "/dev/ttyUSB0", "--upnp"}, {"--no-ip", "--radio", "/dev/ttyUSB0", "--offline"}} {
+		args := append([]string{"run", "--data-dir", dir}, bad...)
+		if r := runCmd(ctx, "", vars, args...); r.code != 2 || !strings.Contains(r.stderr, "--no-ip") {
+			t.Fatalf("%v: %+v", bad, r)
+		}
+	}
 	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--radio-channel-psk", "AAAAAAAAAAAAAAAAAAAAAA=="); r.code != 2 ||
 		!strings.Contains(r.stderr, "needs --radio") {
 		t.Fatalf("--radio-channel-psk alone: %+v", r)
@@ -346,6 +355,37 @@ func TestRunNetworkFlags(t *testing.T) {
 	}
 	if r := runCmd(ctx, "", vars, "run", "--data-dir", dir, "--listen", "/ip4/127.0.0.1/tcp/0"); r.code != 1 || !strings.Contains(r.stderr, "network init --force") {
 		t.Fatalf("broken network.json: %+v", r)
+	}
+
+	// Radio-only doesn't read network.json, and runs with the radio not
+	// there yet: status has no IP network, and the radio, not connected.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan result, 1)
+	go func() {
+		done <- runCmd(runCtx, "", vars, "run", "--data-dir", dir, "--no-ip", "--radio", "tcp:127.0.0.1:1")
+	}()
+	sock := daemon.PathsFor(dir).Socket
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Lstat(sock); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("socket never appeared: %+v", <-done)
+		}
+	}
+	conn, err := api.Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	st, err := pb.NewDaemonClient(conn).GetStatus(ctx, &pb.GetStatusRequest{})
+	if err != nil || st.GetNetwork() != nil || st.GetRadio().GetSpec() != "tcp:127.0.0.1:1" || st.GetRadio().GetConnected() {
+		t.Fatalf("radio-only status %v %v", st, err)
+	}
+	cancel()
+	if r := <-done; r.code != 0 {
+		t.Fatalf("radio-only run exited %d: %s", r.code, r.stderr)
 	}
 }
 

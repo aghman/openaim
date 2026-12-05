@@ -182,6 +182,9 @@ func (n *Node) LookupBuddy(ctx context.Context, sel string) (LookupResult, error
 	if s == nil {
 		return LookupResult{}, ErrOffline
 	}
+	if !s.ip() {
+		return LookupResult{}, ErrNoIP
+	}
 	b, err := n.FindBuddy(ctx, sel)
 	if err != nil {
 		return LookupResult{}, err
